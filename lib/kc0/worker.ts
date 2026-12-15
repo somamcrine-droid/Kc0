@@ -1,5 +1,5 @@
 import { MCTSEngine, Position, SearchEngine, perft, runSelfTests, START_FEN, type Move } from "./engine"
-import { parseUciInfo, parseUciMove, parseUciPv } from "./uci"
+import { parseUciIdentity, parseUciInfo, parseUciMove, parseUciOption, parseUciPv, stockfishResourceCommands, type UciOption } from "./uci"
 
 export type WorkerRequest =
   | { id: number; type: "search"; fen: string; moves: Move[]; depth: number; timeMs: number; evalMode?: "classical" | "neural" | "hybrid"; model?: import("./nnue").NnueModel | null }
@@ -13,6 +13,7 @@ export type WorkerResponse =
   | { id: number; type: "info"; depth: number; score: number; nodes: number; line: Move[]; seldepth?: number; nps?: number }
   | { id: number; type: "done"; move: Move | null; score: number; line: Move[]; nodes: number; ms: number; seldepth?: number; nps?: number }
   | { id: number; type: "stockfish-status"; status: "loading" | "ready" | "error"; message?: string }
+  | { id: number; type: "stockfish-metadata"; engineName: string | null; author: string | null; options: UciOption[]; resourceSettings: string[] }
   | { id: number; type: "selftest"; results: { name: string; ok: boolean; detail: string }[] }
   | { id: number; type: "benchmark"; rows: { name: string; nodes: number; ms: number; nps: number }[] }
   | { id: number; type: "error"; message: string }
@@ -31,6 +32,9 @@ let stockfish: StockfishInstance | null = null
 let stockfishLoadId = 0
 let stockfishFailed = false
 let activeStockfishSearch: ActiveStockfishSearch | null = null
+let stockfishEngineName: string | null = null
+let stockfishAuthor: string | null = null
+let stockfishOptions: UciOption[] = []
 const post = (message: WorkerResponse) => (self as unknown as Worker).postMessage(message)
 
 function rebuild(fen: string, moves: Move[]) {
@@ -53,7 +57,21 @@ function onStockfishOutput(raw: string) {
     failStockfish(line)
     return
   }
+  const identity = parseUciIdentity(line)
+  if (identity) {
+    if (identity.kind === "name") stockfishEngineName = identity.value
+    else stockfishAuthor = identity.value
+    return
+  }
+  const option = parseUciOption(line)
+  if (option) {
+    stockfishOptions = [...stockfishOptions.filter((current) => current.name !== option.name), option]
+    return
+  }
   if (line === "uciok") {
+    const resourceSettings = stockfishResourceCommands(stockfishOptions)
+    post({ id: stockfishLoadId, type: "stockfish-metadata", engineName: stockfishEngineName, author: stockfishAuthor, options: stockfishOptions, resourceSettings: resourceSettings.map((command) => command.replace("setoption name ", "").replace(" value ", " = ")) })
+    resourceSettings.forEach((command) => stockfish?.uci(command))
     stockfish?.uci("isready")
     return
   }
@@ -95,6 +113,9 @@ async function loadStockfish(request: Extract<WorkerRequest, { type: "stockfish-
   stockfishLoadId = request.id
   stockfishFailed = false
   activeStockfishSearch = null
+  stockfishEngineName = null
+  stockfishAuthor = null
+  stockfishOptions = []
   post({ id: request.id, type: "stockfish-status", status: "loading" })
   try {
     const moduleUrl = new URL("/stockfish/sf_19_smallnet.js", self.location.origin).href

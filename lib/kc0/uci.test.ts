@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Position, moveUci } from "./engine"
-import { parseUciInfo, parseUciMove, parseUciPv } from "./uci"
+import { parseUciIdentity, parseUciInfo, parseUciMove, parseUciOption, parseUciPv, stockfishResourceCommands } from "./uci"
 
 describe("Stockfish UCI parsing", () => {
   it("parses legal PV moves by replaying each position", () => {
@@ -17,6 +17,30 @@ describe("Stockfish UCI parsing", () => {
     const promotionPosition = new Position("4k3/P7/8/8/8/8/8/4K3 w - - 0 1")
     expect(parseUciMove(promotionPosition, "a7a8q")?.promotion).toBe("q")
     expect(parseUciMove(promotionPosition, "a7a8")).toBeNull()
+  })
+
+  it("detects the engine identity and supported options from the UCI handshake", () => {
+    expect(parseUciIdentity("id name Stockfish 19 WASM")).toEqual({ kind: "name", value: "Stockfish 19 WASM" })
+    expect(parseUciIdentity("id author The Stockfish developers")).toEqual({ kind: "author", value: "The Stockfish developers" })
+    expect(parseUciIdentity("uciok")).toBeNull()
+    expect(parseUciOption("option name Threads type spin default 1 min 1 max 32")).toEqual({
+      name: "Threads", type: "spin", defaultValue: "1", min: 1, max: 32,
+    })
+    expect(parseUciOption("option name UCI_Chess960 type check default false")).toEqual({
+      name: "UCI_Chess960", type: "check", defaultValue: "false", min: undefined, max: undefined,
+    })
+  })
+
+  it("applies conservative resource caps only when the engine advertises the options", () => {
+    const options = [
+      { name: "Threads", type: "spin" as const, defaultValue: "4", min: 1, max: 32 },
+      { name: "Hash", type: "spin" as const, defaultValue: "64", min: 1, max: 128 },
+    ]
+    expect(stockfishResourceCommands(options)).toEqual([
+      "setoption name Threads value 1",
+      "setoption name Hash value 16",
+    ])
+    expect(stockfishResourceCommands([])).toEqual([])
   })
 
   it("captures only metrics and score actually present in UCI output", () => {

@@ -16,12 +16,13 @@ type Props = {
   onStockfishNetworkChange: (network: ArrayBuffer, fileName: string) => void
   stockfishStatus: "idle" | "loading" | "ready" | "error"
   stockfishNetworkName: string | null
+  stockfishMetadata: { engineName: string | null; author: string | null; options: { name: string; type: string; defaultValue?: string; min?: number; max?: number }[]; resourceSettings: string[] } | null
   onTests: () => void
   onBenchmark: () => void
   report: string
 }
 
-export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockfishStatus, stockfishNetworkName, onTests, onBenchmark, report }: Props) {
+export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockfishStatus, stockfishNetworkName, stockfishMetadata, onTests, onBenchmark, report }: Props) {
   const [tab, setTab] = useState<LabTab>("neural")
   const [model, setModel] = useState<NnueModel>(() => createNnueModel())
   const [stableModel, setStableModel] = useState<NnueModel | null>(null)
@@ -247,7 +248,23 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
             {stockfishStatus === "ready" ? `Ready · ${stockfishNetworkName ?? "network loaded"} · memory only` : stockfishStatus === "loading" ? `Loading ${stockfishNetworkName ?? "network"}…` : stockfishStatus === "error" ? "Runtime or network load failed; see the status message above." : "No Stockfish network loaded · files up to 64 MB"}
           </p>
           {stockfishMessage && <p className="text-xs leading-relaxed text-destructive" role="alert">{stockfishMessage}</p>}
+          {stockfishMetadata && <dl className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-border/70 pt-2 text-xs">
+            <dt className="text-muted-foreground">UCI engine</dt><dd className="truncate text-right">{stockfishMetadata.engineName ?? "Name not reported"}</dd>
+            <dt className="text-muted-foreground">Author</dt><dd className="truncate text-right">{stockfishMetadata.author ?? "Not reported"}</dd>
+            <dt className="text-muted-foreground">Options detected</dt><dd className="text-right">{stockfishMetadata.options.length}</dd>
+            <dt className="text-muted-foreground">Resource limits</dt><dd className="text-right">{stockfishMetadata.resourceSettings.join(" · ") || "Engine defaults"}</dd>
+          </dl>}
           <p className="text-xs leading-relaxed text-muted-foreground">Stockfish Web is AGPL-3.0-or-later. <a className="underline underline-offset-2" href="/stockfish/LICENSE" target="_blank" rel="noreferrer">License</a> · <a className="underline underline-offset-2" href="https://github.com/lichess-org/stockfish-web/tree/f62acc0cea4da9635fcb27534c0a9cfac98862ff" target="_blank" rel="noreferrer">Corresponding source</a></p>
+        </div>
+        <div className="flex flex-col gap-2 rounded-md border border-border p-3" aria-label="Engine compatibility">
+          <div><h3 className="text-sm font-semibold">Engine compatibility</h3><p className="text-xs leading-relaxed text-muted-foreground">Only the bundled Stockfish WASM runtime can execute in this browser build. Native executable imports and launches are intentionally unavailable without a trusted local runner.</p></div>
+          <ul className="flex flex-col gap-1 text-xs leading-relaxed">
+            <li className="flex justify-between gap-2"><span>Stockfish 19 WASM</span><span className="text-right text-muted-foreground">{stockfishStatus === "ready" ? "UCI ready" : "Bundled · needs compatible .nnue"}</span></li>
+            <li className="flex justify-between gap-2"><span>Lc0</span><span className="text-right text-muted-foreground">Not integrated · executable + weights required</span></li>
+            <li className="flex justify-between gap-2"><span>Berserk, Ethereal, RubiChess, Koivisto</span><span className="text-right text-muted-foreground">Not integrated · native UCI runner required</span></li>
+            <li className="flex justify-between gap-2"><span>Community Mittens</span><span className="text-right text-muted-foreground">Not integrated · distinct from Chess.com Mittens</span></li>
+            <li className="flex justify-between gap-2"><span>Torch</span><span className="text-right text-muted-foreground">Excluded · no authorized standalone integration</span></li>
+          </ul>
         </div>
         <dl className="grid grid-cols-2 gap-2 text-sm">
           <div className="rounded-md bg-muted p-2"><dt className="text-xs text-muted-foreground">Training positions</dt><dd className="font-mono">{model.trainedExamples.toLocaleString()}</dd></div>

@@ -17,6 +17,7 @@ import { buildMistakeRecord } from "@/lib/kc0/learning"
 import { loadPreference, replaceMistakesForGame, saveGame, savePreference, type GameRecord } from "@/lib/kc0/persistence"
 import type { EvaluationMode } from "@/lib/kc0/engine"
 import type { NnueModel } from "@/lib/kc0/nnue"
+import type { UciOption } from "@/lib/kc0/uci"
 
 type Mode = "white" | "black" | "two" | "self"
 type Algo = "alphabeta" | "mcts"
@@ -49,6 +50,7 @@ export function KC0App() {
   const [engineBackend, setEngineBackend] = useState<"kc0" | "stockfish">("kc0")
   const [stockfishStatus, setStockfishStatus] = useState<"idle" | "loading" | "ready" | "error">("idle")
   const [stockfishNetworkName, setStockfishNetworkName] = useState<string | null>(null)
+  const [stockfishMetadata, setStockfishMetadata] = useState<{ engineName: string | null; author: string | null; options: UciOption[]; resourceSettings: string[] } | null>(null)
   const [stockfishNetworkFingerprint, setStockfishNetworkFingerprint] = useState<string | null>(null)
   const fingerprintRequest = useRef(0)
   const [nnueModel, setNnueModel] = useState<NnueModel | null>(null)
@@ -145,6 +147,10 @@ export function KC0App() {
   const createWorker = useCallback((network?: ArrayBuffer) => {
     const worker = new Worker(new URL("../../lib/kc0/worker.ts", import.meta.url), { type: "module" })
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      if (event.data.type === "stockfish-metadata") {
+        setStockfishMetadata({ engineName: event.data.engineName, author: event.data.author, options: event.data.options, resourceSettings: event.data.resourceSettings })
+        return
+      }
       if (event.data.type === "stockfish-status") {
         setStockfishStatus(event.data.status)
         if (event.data.status === "error") {
@@ -172,6 +178,7 @@ export function KC0App() {
   const loadStockfishNetwork = useCallback((network: ArrayBuffer, fileName: string) => {
     stockfishNetworkRef.current = network.slice(0)
     setStockfishNetworkName(fileName)
+    setStockfishMetadata(null)
     setStockfishNetworkFingerprint(null)
     const requestNumber = ++fingerprintRequest.current
     void crypto.subtle.digest("SHA-256", network).then((digest) => {
@@ -973,7 +980,7 @@ export function KC0App() {
           </div>
           {report && <pre className="overflow-x-auto whitespace-pre rounded-md bg-muted p-2 font-mono text-xs">{report}</pre>}
         </div>
-        <NeuralLab fen={pos.fen()} onModelChange={setNnueModel} onStockfishNetworkChange={loadStockfishNetwork} stockfishStatus={stockfishStatus} stockfishNetworkName={stockfishNetworkName} onTests={() => void runTests()} onBenchmark={() => void runBenchmark()} report={report} />
+        <NeuralLab fen={pos.fen()} onModelChange={setNnueModel} onStockfishNetworkChange={loadStockfishNetwork} stockfishStatus={stockfishStatus} stockfishNetworkName={stockfishNetworkName} stockfishMetadata={stockfishMetadata} onTests={() => void runTests()} onBenchmark={() => void runBenchmark()} report={report} />
         <p className="text-xs leading-relaxed text-muted-foreground">
           KC0&apos;s educational engine remains separate from the optional Stockfish 19 WASM backend.
           Last UCI move: {lastMove ? moveUci(lastMove) : "—"}.
