@@ -710,8 +710,8 @@ export function KC0App() {
               </div>
             )}
             {result && (
-              <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center p-3 sm:p-5" role="status" aria-live="assertive">
-                <div className="pointer-events-auto flex w-full max-w-sm flex-col items-center gap-2 rounded-xl border border-border bg-card/95 p-4 text-center shadow-xl backdrop-blur-sm sm:p-5">
+              <div className="mt-3 flex justify-center" role="status" aria-live="assertive">
+                <div className="flex w-full max-w-sm flex-col items-center gap-2 rounded-xl border border-border bg-card p-4 text-center shadow-xl sm:p-5">
                   <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
                     {result === "1/2-1/2" ? "Game over · Draw" : `Checkmate${checkmatedSquare === null ? "" : ` · ${squareName(checkmatedSquare)}`}`}
                   </p>
