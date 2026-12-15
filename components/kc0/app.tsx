@@ -36,6 +36,7 @@ export function KC0App() {
   const [mode, setMode] = useState<Mode>("white")
   const [algo, setAlgo] = useState<Algo>("alphabeta")
   const [engineProfile, setEngineProfile] = useState<EngineProfile>("standard")
+  const [quickMoves, setQuickMoves] = useState(true)
   const [evaluationMode, setEvaluationMode] = useState<EvaluationMode>("classical")
   const [engineBackend, setEngineBackend] = useState<"kc0" | "stockfish">("kc0")
   const [stockfishStatus, setStockfishStatus] = useState<"idle" | "loading" | "ready" | "error">("idle")
@@ -126,6 +127,7 @@ export function KC0App() {
   const profileSettings = ENGINE_PROFILES[engineProfile]
   const searchDepth = Math.min(depth, profileSettings.maxDepth)
   const searchTimeMs = Math.min(timeSec * 1000, profileSettings.maxTimeMs)
+  const moveTimeMs = quickMoves ? Math.min(searchTimeMs, 250) : searchTimeMs
   const lastMove = moves.length ? moves[moves.length - 1] : null
 
   useEffect(() => {
@@ -210,10 +212,10 @@ export function KC0App() {
       const side = pos.side
       const toWhite = (s: number) => (side === "w" ? s : -s)
       const req: Req = engineBackend === "stockfish"
-        ? { type: "stockfish-search", fen: pos.fen(), depth: searchDepth, timeMs: searchTimeMs }
+        ? { type: "stockfish-search", fen: pos.fen(), depth: searchDepth, timeMs: purpose === "move" ? moveTimeMs : searchTimeMs }
         : algo === "mcts"
-          ? { type: "mcts", fen: startFen, moves, sims: Math.max(60, searchDepth * profileSettings.mctsSimulationsPerDepth), evalMode: evaluationMode, model: nnueModel }
-          : { type: "search", fen: startFen, moves, depth: searchDepth, timeMs: searchTimeMs, evalMode: evaluationMode, model: nnueModel }
+          ? { type: "mcts", fen: startFen, moves, sims: purpose === "move" && quickMoves ? 24 : Math.max(60, searchDepth * profileSettings.mctsSimulationsPerDepth), evalMode: evaluationMode, model: nnueModel }
+          : { type: "search", fen: startFen, moves, depth: searchDepth, timeMs: purpose === "move" ? moveTimeMs : searchTimeMs, evalMode: evaluationMode, model: nnueModel }
       const res = await request(req, (r) => {
         if (r.type === "info") setInfo({ depth: r.depth, score: toWhite(r.score), nodes: r.nodes, line: lineToSan(r.line) })
       })
@@ -236,12 +238,12 @@ export function KC0App() {
         setMoves((prev) => [...prev, res.move as Move])
       }
     },
-    [algo, busy, depth, engineBackend, engineProfile, evaluationMode, lineToSan, moves, nnueModel, pos, profileSettings, request, searchDepth, searchTimeMs, startFen, stockfishStatus, timeSec],
+    [algo, busy, depth, engineBackend, engineProfile, evaluationMode, lineToSan, moves, nnueModel, pos, profileSettings, quickMoves, request, searchDepth, searchTimeMs, moveTimeMs, startFen, stockfishStatus, timeSec],
   )
 
   useEffect(() => {
     if (engineTurn && !busy && !pending) {
-      const t = setTimeout(() => search("move"), 250)
+      const t = setTimeout(() => search("move"), 0)
       return () => clearTimeout(t)
     }
   }, [engineTurn, busy, pending, search])
@@ -496,6 +498,15 @@ export function KC0App() {
               <option value="standard">KC0 Standard · balanced</option>
               <option value="maximum">KC0 Maximum · deepest search</option>
             </select>
+          </label>
+          <label className="col-span-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={quickMoves}
+              onChange={(event) => setQuickMoves(event.target.checked)}
+              className="size-4 accent-primary"
+            />
+            Quick engine moves (≤250 ms); analysis keeps the full time limit
           </label>
           <label className={`${label} col-span-2`}>
             Engine backend

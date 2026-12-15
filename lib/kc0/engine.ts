@@ -536,7 +536,7 @@ export class SearchEngine {
 
   private quiescence(pos: Position, alpha: number, beta: number, ply: number): number {
     this.nodes++
-    if ((this.nodes & 1023) === 0 && this.timeUp()) throw new TimeoutSignal()
+    if ((this.nodes & 255) === 0 && this.timeUp()) throw new TimeoutSignal()
     const inCheck = pos.inCheck()
     let moves: Move[]
     if (inCheck) {
@@ -571,9 +571,18 @@ export class SearchEngine {
     return s
   }
 
-  private negamax(pos: Position, depth: number, alpha: number, beta: number, ply: number): [number, Move[]] {
+  private hasNonPawnMaterial(pos: Position): boolean {
+    for (let sq = 0; sq < 128; sq++) {
+      if ((sq & 0x88) !== 0) continue
+      const piece = pos.board[sq].toLowerCase()
+      if (piece === "n" || piece === "b" || piece === "r" || piece === "q") return true
+    }
+    return false
+  }
+
+  private negamax(pos: Position, depth: number, alpha: number, beta: number, ply: number, allowNullMove = true): [number, Move[]] {
     this.nodes++
-    if ((this.nodes & 1023) === 0 && this.timeUp()) throw new TimeoutSignal()
+    if ((this.nodes & 255) === 0 && this.timeUp()) throw new TimeoutSignal()
     if (pos.halfmove >= 100) return [0, []]
     const ph = pos.positionHistory
     if (ph.length >= 3 && ph.filter((s) => s === ph[ph.length - 1]).length >= 3) return [0, []]
@@ -591,6 +600,22 @@ export class SearchEngine {
       if (flag === 0) return [s, ttMove ? [ttMove] : []]
       if (flag === 1 && s <= alpha) return [s, []]
       if (flag === 2 && s >= beta) return [s, []]
+    }
+    if (allowNullMove && !inCheck && depth >= 3 && ply > 0 &&
+      beta < SearchEngine.MATE - 1000 && beta > -SearchEngine.MATE + 1000 && this.hasNonPawnMaterial(pos)) {
+      const previousSide = pos.side
+      const previousEp = pos.ep
+      pos.side = previousSide === "w" ? "b" : "w"
+      pos.ep = null
+      let nullScore: number
+      try {
+        const reduction = 2 + Math.floor(depth / 4)
+        nullScore = -this.negamax(pos, depth - 1 - reduction, -beta, -beta + 1, ply + 1, false)[0]
+      } finally {
+        pos.side = previousSide
+        pos.ep = previousEp
+      }
+      if (nullScore >= beta) return [nullScore, []]
     }
     const moves = this.ordered(pos, pos.legalMoves(), ttMove, ply)
     if (!moves.length) return [inCheck ? -SearchEngine.MATE + ply : 0, []]
@@ -882,6 +907,11 @@ export function runSelfTests(): { name: string; ok: boolean; detail: string }[] 
   const e = new SearchEngine()
   const m1 = e.search(new Position("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"), 3).move
   check("Finds back-rank mate", m1 ? moveUci(m1) : null, "a1a8")
+  const nullMovePosition = new Position()
+  const nullMoveFen = nullMovePosition.fen()
+  const nullMoveResult = new SearchEngine().search(nullMovePosition, 4)
+  check("Null-move search returns a legal move without altering the position",
+    !!nullMoveResult.move && nullMovePosition.legalMoves().some((move) => sameMove(move, nullMoveResult.move)) && nullMovePosition.fen() === nullMoveFen, true)
   const kk = new Position("8/8/8/4k3/8/8/3K4/8 w - - 0 1")
   check("Insufficient material draw", kk.result(), "1/2-1/2")
   const roundtrip = parsePgn(exportPgn(START_FEN, parsePgn("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6").moves)).moves.length
