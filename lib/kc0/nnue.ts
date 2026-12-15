@@ -123,6 +123,11 @@ function lossOn(model: NnueModel, samples: NnueSample[]) {
   return total / samples.length
 }
 
+export function evaluateNnueSamples(model: NnueModel, samples: NnueSample[]) {
+  if (!validateNnueModel(model)) throw new Error("Cannot evaluate an incompatible NNUE model.")
+  if (!samples.length) throw new Error("A held-out set is required to compare models.")
+  return lossOn(model, samples)
+}
 
 export async function trainNnue(
   original: NnueModel,

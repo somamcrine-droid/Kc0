@@ -17,10 +17,11 @@ interface BoardProps {
   hint: Move | null
   boardTheme: BoardTheme
   pieceSet: PieceSet
+  animationsEnabled: boolean
   onSquare: (sq: number) => void
 }
 
-export function Board({ pos, flipped, selected, targets, lastMove, hint, boardTheme, pieceSet, onSquare }: BoardProps) {
+export function Board({ pos, flipped, selected, targets, lastMove, hint, boardTheme, pieceSet, animationsEnabled, onSquare }: BoardProps) {
   const kingInCheck = pos.inCheck() ? pos.kingSquare(pos.side) : null
   const rows = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7]
   const cols = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7]
@@ -56,7 +57,7 @@ export function Board({ pos, flipped, selected, targets, lastMove, hint, boardTh
                 "relative flex aspect-square items-center justify-center outline-none transition-colors duration-150 focus-visible:z-20 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset",
                 "board-square",
                 dark ? "board-square-dark" : "board-square-light",
-                captureHere && "board-capture-pulse",
+                animationsEnabled && captureHere && "board-capture-pulse",
                 selected === sq && "board-square-selected",
               )}
             >
@@ -78,8 +79,8 @@ export function Board({ pos, flipped, selected, targets, lastMove, hint, boardTh
                 <span
                   className={cn(
                     "relative z-10 size-[82%] drop-shadow-[0_2px_1px_rgba(0,0,0,.4)]",
-                    movingHere && "piece-move-arrival",
-                    movingHere && lastMove.promotion && "piece-promotion-arrival",
+                    animationsEnabled && movingHere && "piece-move-arrival",
+                    animationsEnabled && movingHere && lastMove.promotion && "piece-promotion-arrival",
                   )}
                   style={movingHere ? {
                     "--piece-from-x": `${(fromCi - ci) * 122}%`,

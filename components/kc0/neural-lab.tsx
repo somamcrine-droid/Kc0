@@ -1,12 +1,13 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts"
 import { Position, SearchEngine } from "@/lib/kc0/engine"
-import { createNnueModel, evaluateNnueWhite, samplesFromPgn, trainNnue, validateNnueModel, type NnueModel, type TrainingMetrics } from "@/lib/kc0/nnue"
+import { createNnueModel, evaluateNnueSamples, evaluateNnueWhite, samplesFromPgn, trainNnue, validateNnueModel, type NnueModel, type NnueSample, type TrainingMetrics } from "@/lib/kc0/nnue"
 import { readStockfishNetwork } from "@/lib/kc0/stockfish"
+import { listModels, loadPreference, saveModel, savePreference, type ModelRecord } from "@/lib/kc0/persistence"
 
 type LabTab = "neural" | "gpu" | "strength"
 type Props = {
@@ -23,6 +24,10 @@ type Props = {
 export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockfishStatus, stockfishNetworkName, onTests, onBenchmark, report }: Props) {
   const [tab, setTab] = useState<LabTab>("neural")
   const [model, setModel] = useState<NnueModel>(() => createNnueModel())
+  const [stableModel, setStableModel] = useState<NnueModel | null>(null)
+  const [stableModelId, setStableModelId] = useState<string | null>(null)
+  const [savedModels, setSavedModels] = useState<ModelRecord[]>([])
+  const [validationSamples, setValidationSamples] = useState<NnueSample[]>([])
   const [pgn, setPgn] = useState("")
   const [sampleCount, setSampleCount] = useState(0)
   const [metrics, setMetrics] = useState<TrainingMetrics[]>([])
@@ -33,6 +38,45 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
   const classicScore = new SearchEngine().evaluateWhite(new Position(fen))
   const neuralScore = evaluateNnueWhite(new Position(fen), model)
 
+  useEffect(() => {
+    let active = true
+    const loadStoredModels = async () => {
+      try {
+        const [records, selectedStableId] = await Promise.all([
+          listModels(),
+          loadPreference<string>("kc0-stable-model-id", ""),
+        ])
+        const selected = records.find((record) => record.id === selectedStableId && record.status === "stable" && validateNnueModel(record.model))
+        if (!active) return
+        setSavedModels(records.sort((a, b) => b.savedAt.localeCompare(a.savedAt)))
+        if (selected && validateNnueModel(selected.model)) {
+          setStableModel(selected.model)
+          setStableModelId(selected.id)
+        } else {
+          const baseline: ModelRecord = {
+            id: "kc0-stable-bootstrap-v1",
+            version: model.version,
+            savedAt: new Date().toISOString(),
+            status: "stable",
+            name: "KC0 deterministic baseline",
+            benchmarkSummary: "Untrained deterministic initialization; not a strength claim.",
+            model,
+          }
+          await saveModel(baseline)
+          await savePreference("kc0-stable-model-id", baseline.id)
+          if (!active) return
+          setSavedModels((current) => [baseline, ...current.filter((record) => record.id !== baseline.id)])
+          setStableModel(baseline.model as NnueModel)
+          setStableModelId(baseline.id)
+        }
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? error.message : "Could not restore model checkpoints.")
+      }
+    }
+    void loadStoredModels()
+    return () => { active = false }
+  }, [])
+
   const updateModel = (next: NnueModel) => {
     setModel(next)
     onModelChange(next)
@@ -42,12 +86,16 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
     try {
       const samples = samplesFromPgn(pgn)
       if (samples.length < 4) throw new Error("The PGN must contain at least four moves.")
+      const holdoutCount = samples.length >= 6 ? Math.max(2, Math.ceil(samples.length * 0.15)) : 0
+      const trainingSamples = holdoutCount ? samples.slice(0, -holdoutCount) : samples
+      const heldOut = holdoutCount ? samples.slice(-holdoutCount) : []
+      setValidationSamples(heldOut)
       setBusy(true)
       stopRef.current = false
       setMetrics([])
       setSampleCount(samples.length)
-      setMessage(`Training ${samples.length.toLocaleString()} positions on CPU…`)
-      const next = await trainNnue(model, samples, 8, (metric) => setMetrics((current) => [...current, metric]), () => stopRef.current)
+      setMessage(`Training ${trainingSamples.length.toLocaleString()} positions on CPU${heldOut.length ? ` · ${heldOut.length} positions held out for promotion checks` : " · dataset too small for a separate promotion holdout"}…`)
+      const next = await trainNnue(model, trainingSamples, 8, (metric) => setMetrics((current) => [...current, metric]), () => stopRef.current)
       updateModel(next)
       setMessage(stopRef.current ? `Paused with ${next.trainedExamples.toLocaleString()} training examples.` : `Training completed. ${next.trainedExamples.toLocaleString()} training examples seen.`)
     } catch (error) {
@@ -79,6 +127,78 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load model.")
     }
+  }
+
+  const saveExperimental = async () => {
+    try {
+      const record: ModelRecord = {
+        id: `experiment-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        version: model.version,
+        savedAt: new Date().toISOString(),
+        status: "experimental",
+        name: `NNUE experiment · ${model.trainedExamples.toLocaleString()} examples`,
+        benchmarkSummary: validationSamples.length ? `Held-out MSE ${evaluateNnueSamples(model, validationSamples).toFixed(6)} on ${validationSamples.length} PGN positions. Not a strength rating.` : "No separate held-out set; not eligible for stable promotion.",
+        model,
+      }
+      await saveModel(record)
+      setSavedModels((current) => [record, ...current])
+      setMessage("Experimental snapshot saved. It does not replace the stable checkpoint or affect arena configuration.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save experimental snapshot.")
+    }
+  }
+
+  const promoteToStable = async () => {
+    if (!stableModel || validationSamples.length < 2) {
+      setMessage("A separate held-out set of at least two positions is required before promotion.")
+      return
+    }
+    try {
+      const candidateLoss = evaluateNnueSamples(model, validationSamples)
+      const stableLoss = evaluateNnueSamples(stableModel, validationSamples)
+      if (candidateLoss > stableLoss) throw new Error(`Promotion blocked: candidate held-out MSE ${candidateLoss.toFixed(6)} regresses against stable ${stableLoss.toFixed(6)}.`)
+      const record: ModelRecord = {
+        id: `stable-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        version: model.version,
+        savedAt: new Date().toISOString(),
+        status: "stable",
+        name: `Stable checkpoint · ${model.trainedExamples.toLocaleString()} examples`,
+        benchmarkSummary: `Promoted after non-regressing held-out MSE ${candidateLoss.toFixed(6)} vs ${stableLoss.toFixed(6)} on ${validationSamples.length} PGN positions. One dataset is not a calibrated strength claim.`,
+        model,
+      }
+      await saveModel(record)
+      await savePreference("kc0-stable-model-id", record.id)
+      setStableModel(model)
+      setStableModelId(record.id)
+      setSavedModels((current) => [record, ...current])
+      setMessage("New stable checkpoint saved. The previous stable snapshot remains available for rollback.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not promote this model.")
+    }
+  }
+
+  const restoreStable = () => {
+    if (!stableModel) return
+    updateModel(stableModel)
+    setMessage(`Restored stable checkpoint ${stableModelId ?? "baseline"}; experimental snapshots remain unchanged.`)
+  }
+
+  const loadCheckpoint = (record: ModelRecord) => {
+    if (!validateNnueModel(record.model)) {
+      setMessage("Saved checkpoint is incompatible with this NNUE version.")
+      return
+    }
+    updateModel(record.model)
+    setMessage(`Loaded ${record.status} checkpoint: ${record.name}.`)
+  }
+
+  const setCheckpointStable = async (record: ModelRecord) => {
+    if (!validateNnueModel(record.model)) return
+    await savePreference("kc0-stable-model-id", record.id)
+    setStableModel(record.model)
+    setStableModelId(record.id)
+    setSavedModels((current) => current.map((item) => item.id === record.id ? { ...item, status: "stable" } : item))
+    setMessage(`Stable pointer moved to ${record.name}; older checkpoints remain available.`)
   }
 
   const importStockfishNetwork = async (file?: File) => {
@@ -143,6 +263,21 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
           <Button className="h-11" variant="secondary" onClick={() => { stopRef.current = true }} disabled={!busy}>Pause training</Button>
           <Button className="h-11" variant="outline" onClick={downloadModel}>Export model</Button>
           <label className="flex h-11 cursor-pointer items-center justify-center rounded-md border border-border px-3 text-sm hover:bg-muted">Import model<input className="sr-only" type="file" accept="application/json,.json" onChange={(event) => { void loadModel(event.target.files?.[0]); event.currentTarget.value = "" }} /></label>
+        </div>
+        <div className="flex flex-col gap-3 rounded-md border border-border/70 bg-background/60 p-3">
+          <div><h3 className="text-sm font-semibold">Stable / experimental checkpoints</h3><p className="mt-1 text-xs leading-relaxed text-muted-foreground">Training creates an experimental model only. Promotion requires a separate held-out PGN slice that improves against the pinned stable checkpoint. Arena matches remain classical and do not use experimental weights.</p></div>
+          <p className="text-xs text-muted-foreground">Stable: {stableModelId ? savedModels.find((record) => record.id === stableModelId)?.name ?? "saved checkpoint" : "loading baseline…"} · held-out positions: {validationSamples.length}</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Button className="h-10" variant="outline" onClick={() => void saveExperimental()} disabled={!model.trainedExamples}>Save experiment</Button>
+            <Button className="h-10" onClick={() => void promoteToStable()} disabled={!stableModel || validationSamples.length < 2}>Promote if verified</Button>
+            <Button className="h-10 col-span-2" variant="secondary" onClick={restoreStable} disabled={!stableModel}>Restore stable checkpoint</Button>
+          </div>
+          {savedModels.length > 0 && <ul className="flex max-h-48 flex-col gap-2 overflow-auto">
+            {savedModels.slice(0, 8).map((record) => <li key={record.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 p-2 text-xs">
+              <span className="min-w-0 flex-1"><b>{record.status}</b> · {record.name}<span className="block text-muted-foreground">{record.benchmarkSummary}</span></span>
+              <div className="flex gap-2"><Button className="h-8" variant="outline" onClick={() => loadCheckpoint(record)}>Load</Button>{record.status === "stable" && record.id !== stableModelId && <Button className="h-8" variant="outline" onClick={() => void setCheckpointStable(record)}>Rollback stable</Button>}</div>
+            </li>)}
+          </ul>}
         </div>
         {recent && <div className="flex flex-col gap-1 text-xs" aria-live="polite">
           <div className="flex justify-between"><span>Epoch {recent.epoch}/8</span><span>{recent.samplesPerSecond} positions/s</span></div>

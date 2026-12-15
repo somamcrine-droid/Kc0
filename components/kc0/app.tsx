@@ -10,11 +10,18 @@ import {
 } from "@/lib/kc0/engine"
 import type { WorkerRequest, WorkerResponse } from "@/lib/kc0/worker"
 import { NeuralLab } from "@/components/kc0/neural-lab"
+import { MistakeReview } from "@/components/kc0/mistake-review"
+import { Arena } from "@/components/kc0/arena"
+import { runArena as runVerifiedArena, type ArenaMatchMode } from "@/lib/kc0/arena"
+import { buildMistakeRecord } from "@/lib/kc0/learning"
+import { loadPreference, replaceMistakesForGame, saveGame, savePreference, type GameRecord } from "@/lib/kc0/persistence"
 import type { EvaluationMode } from "@/lib/kc0/engine"
 import type { NnueModel } from "@/lib/kc0/nnue"
 
 type Mode = "white" | "black" | "two" | "self"
 type Algo = "alphabeta" | "mcts"
+type UiTheme = "obsidian" | "midnight-purple" | "cyber-blue" | "emerald" | "classic-tournament" | "minimal-white"
+type ThinkingMode = "fast" | "deep" | "maximum" | "tactical" | "strategic" | "endgame" | "neural" | "experimental"
 type Req = WorkerRequest extends infer R ? (R extends { id: number } ? Omit<R, "id"> : never) : never
 
 const staticEngine = new SearchEngine()
@@ -42,28 +49,91 @@ export function KC0App() {
   const [engineBackend, setEngineBackend] = useState<"kc0" | "stockfish">("kc0")
   const [stockfishStatus, setStockfishStatus] = useState<"idle" | "loading" | "ready" | "error">("idle")
   const [stockfishNetworkName, setStockfishNetworkName] = useState<string | null>(null)
+  const [stockfishNetworkFingerprint, setStockfishNetworkFingerprint] = useState<string | null>(null)
+  const fingerprintRequest = useRef(0)
   const [nnueModel, setNnueModel] = useState<NnueModel | null>(null)
   const [depth, setDepth] = useState(4)
   const [timeSec, setTimeSec] = useState(3)
   const [busy, setBusy] = useState<null | "move" | "analyze">(null)
-  const [info, setInfo] = useState<{ depth: number; score: number; nodes: number; line: string; ms?: number; iterationSwing?: number | null } | null>(null)
+  const [info, setInfo] = useState<{ depth: number; score: number; nodes: number; line: string; ms?: number; nps?: number; seldepth?: number; iterationSwing?: number | null } | null>(null)
+  const [candidateResults, setCandidateResults] = useState<{ move: Move; score: number; line: string; nodes: number }[]>([])
   const [hint, setHint] = useState<Move | null>(null)
   const [fenText, setFenText] = useState(START_FEN)
   const [pgnText, setPgnText] = useState("")
   const [message, setMessage] = useState("")
   const [report, setReport] = useState("")
-  const [lightTheme, setLightTheme] = useState(false)
+  const [uiTheme, setUiTheme] = useState<UiTheme>("obsidian")
+  const [thinkingMode, setThinkingMode] = useState<ThinkingMode>("deep")
   const [boardTheme, setBoardTheme] = useState<"sage" | "slate" | "sand">("sage")
   const [pieceSet, setPieceSet] = useState<"neo" | "classic" | "provided">("provided")
   const [soundEnabled, setSoundEnabled] = useState(false)
+  const [soundVolume, setSoundVolume] = useState(45)
+  const [soundTheme, setSoundTheme] = useState<"soft" | "classic" | "arcade">("soft")
+  const [soundCategory, setSoundCategory] = useState<"all" | "captures" | "alerts">("all")
+  const [animationsEnabled, setAnimationsEnabled] = useState(true)
   const [polyglotBook, setPolyglotBook] = useState<{ name: string; data: ArrayBuffer } | null>(null)
   const [bookEnabled, setBookEnabled] = useState(true)
   const previousMoveCount = useRef(0)
+  const savedResultKey = useRef<string | null>(null)
+  const arenaCancelled = useRef(false)
+  const [reviewRevision, setReviewRevision] = useState(0)
 
-  const toggleTheme = () => {
-    const next = !lightTheme
-    setLightTheme(next)
-    document.documentElement.classList.toggle("light", next)
+  const applyTheme = (next: UiTheme) => {
+    setUiTheme(next)
+    document.documentElement.dataset.theme = next
+    void savePreference("kc0-theme", next)
+  }
+
+  const toggleTheme = () => applyTheme(uiTheme === "minimal-white" ? "obsidian" : "minimal-white")
+
+  useEffect(() => {
+    let active = true
+    void Promise.all([
+      loadPreference<UiTheme>("kc0-theme", "obsidian"),
+      loadPreference("kc0-board-theme", "sage" as const),
+      loadPreference("kc0-piece-set", "provided" as const),
+      loadPreference("kc0-sound-enabled", false),
+      loadPreference("kc0-sound-volume", 45),
+      loadPreference("kc0-sound-theme", "soft" as const),
+      loadPreference("kc0-sound-category", "all" as const),
+      loadPreference("kc0-animations-enabled", true),
+    ]).then(([theme, board, pieces, sound, volume, soundStyle, category, animations]) => {
+      if (!active) return
+      setUiTheme(theme)
+      document.documentElement.dataset.theme = theme
+      setBoardTheme(board)
+      setPieceSet(pieces)
+      setSoundEnabled(sound)
+      setSoundVolume(volume)
+      setSoundTheme(soundStyle)
+      setSoundCategory(category)
+      setAnimationsEnabled(animations)
+      document.documentElement.dataset.animations = animations ? "on" : "off"
+    }).catch((error) => {
+      if (active) setMessage(error instanceof Error ? error.message : "Could not load saved KC0 preferences.")
+    })
+    return () => { active = false }
+  }, [])
+
+  const applyThinkingMode = (value: ThinkingMode) => {
+    setThinkingMode(value)
+    const presets: Record<ThinkingMode, { profile: EngineProfile; algo: Algo; depth: number; timeSec: number; evaluation: EvaluationMode }> = {
+      fast: { profile: "lite", algo: "alphabeta", depth: 2, timeSec: 1, evaluation: "classical" },
+      deep: { profile: "standard", algo: "alphabeta", depth: 5, timeSec: 6, evaluation: "classical" },
+      maximum: { profile: "maximum", algo: "alphabeta", depth: 8, timeSec: 15, evaluation: "classical" },
+      tactical: { profile: "maximum", algo: "alphabeta", depth: 7, timeSec: 10, evaluation: "classical" },
+      strategic: { profile: "standard", algo: "mcts", depth: 5, timeSec: 4, evaluation: "classical" },
+      endgame: { profile: "maximum", algo: "alphabeta", depth: 8, timeSec: 8, evaluation: "classical" },
+      neural: { profile: "standard", algo: "alphabeta", depth: 4, timeSec: 5, evaluation: "neural" },
+      experimental: { profile: "maximum", algo: "mcts", depth: 5, timeSec: 4, evaluation: "hybrid" },
+    }
+    const preset = presets[value]
+    setEngineProfile(preset.profile)
+    setAlgo(preset.algo)
+    setDepth(preset.depth)
+    setTimeSec(preset.timeSec)
+    setEvaluationMode(preset.evaluation)
+    setEngineBackend("kc0")
   }
 
   const workerRef = useRef<Worker | null>(null)
@@ -102,6 +172,15 @@ export function KC0App() {
   const loadStockfishNetwork = useCallback((network: ArrayBuffer, fileName: string) => {
     stockfishNetworkRef.current = network.slice(0)
     setStockfishNetworkName(fileName)
+    setStockfishNetworkFingerprint(null)
+    const requestNumber = ++fingerprintRequest.current
+    void crypto.subtle.digest("SHA-256", network).then((digest) => {
+      if (fingerprintRequest.current !== requestNumber) return
+      const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
+      setStockfishNetworkFingerprint(fingerprint)
+    }).catch(() => {
+      if (fingerprintRequest.current === requestNumber) setMessage("Stockfish loaded, but SHA-256 network identification is unavailable; arena and challenge remain disabled.")
+    })
     setMessage("")
     workerRef.current?.terminate()
     handlers.current.clear()
@@ -137,23 +216,57 @@ export function KC0App() {
     const previousCount = previousMoveCount.current
     previousMoveCount.current = moves.length
     if (!soundEnabled || moves.length !== previousCount + 1 || !lastMove) return
+    const captured = lastMove.enPassant || !!pos.capturedStack[pos.capturedStack.length - 1]
+    const alertCue = lastMove.castle || lastMove.promotion || pos.inCheck()
+    if (soundCategory === "captures" && !captured) return
+    if (soundCategory === "alerts" && !alertCue) return
     const AudioContextConstructor = window.AudioContext
     if (!AudioContextConstructor) return
     const context = new AudioContextConstructor()
-    const captured = lastMove.enPassant || !!pos.capturedStack[pos.capturedStack.length - 1]
+    void context.resume().catch(() => undefined)
     const oscillator = context.createOscillator()
     const gain = context.createGain()
-    oscillator.type = "sine"
-    oscillator.frequency.value = lastMove.promotion ? 720 : captured ? 360 : 520
+    oscillator.type = soundTheme === "arcade" ? "square" : soundTheme === "classic" ? "sine" : "triangle"
+    oscillator.frequency.value = lastMove.castle ? 440 : lastMove.promotion ? 760 : pos.inCheck() ? 640 : captured ? 350 : 500
     gain.gain.setValueAtTime(0.0001, context.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.045, context.currentTime + 0.012)
+    gain.gain.exponentialRampToValueAtTime(0.045 * soundVolume / 100, context.currentTime + 0.012)
     gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + (captured ? 0.16 : 0.095))
     oscillator.connect(gain)
     gain.connect(context.destination)
     oscillator.start()
     oscillator.stop(context.currentTime + (captured ? 0.16 : 0.095))
     oscillator.onended = () => void context.close()
-  }, [lastMove, moves.length, pos, soundEnabled])
+  }, [lastMove, moves.length, pos, soundCategory, soundEnabled, soundTheme, soundVolume])
+
+  useEffect(() => {
+    if (!result) return
+    const key = `${startFen}|${result}|${moves.map(moveUci).join(" ")}`
+    if (savedResultKey.current === key) return
+    savedResultKey.current = key
+    const engineLabel = engineBackend === "stockfish" ? `Stockfish 19 · ${stockfishNetworkName ?? "loaded network"}` : `KC0 V3 · core ${KC0_ENGINE_VERSION}`
+    const players = mode === "self" ? { white: engineLabel, black: engineLabel } : mode === "two" ? { white: "White", black: "Black" } : mode === "white" ? { white: "Player", black: engineLabel } : { white: engineLabel, black: "Player" }
+    const reviewPosition = new Position(startFen)
+    const reviewPlies: number[] = []
+    moves.forEach((move, index) => {
+      if (mode === "two" || mode === "self" || (mode === "white" && reviewPosition.side === "b") || (mode === "black" && reviewPosition.side === "w")) reviewPlies.push(index + 1)
+      reviewPosition.push(move)
+    })
+    const game: GameRecord = {
+      id: `game-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      createdAt: new Date().toISOString(),
+      initialFen: startFen,
+      moves: [...moves],
+      result,
+      pgn: exportPgn(startFen, moves, result),
+      white: players.white,
+      black: players.black,
+      engineVersion: `${engineLabel} · ${engineProfile} · depth ${searchDepth}${stockfishNetworkFingerprint ? ` · SHA-256 ${stockfishNetworkFingerprint}` : ""}`,
+      reviewStatus: "pending-reference",
+      source: "board",
+      reviewPlies,
+    }
+    void saveGame(game).then(() => setReviewRevision((revision) => revision + 1)).catch((error) => setMessage(error instanceof Error ? `Game completed but could not be saved: ${error.message}` : "Game completed but could not be saved."))
+  }, [engineBackend, engineProfile, mode, moves, result, searchDepth, startFen, stockfishNetworkFingerprint, stockfishNetworkName])
 
   const status = result
     ? result === "1/2-1/2"
@@ -182,8 +295,9 @@ export function KC0App() {
   }, [])
 
   const cancel = useCallback(() => {
-    workerRef.current?.terminate()
+    for (const [id, handler] of handlers.current) handler({ id, type: "error", message: "Search cancelled by the user." })
     handlers.current.clear()
+    workerRef.current?.terminate()
     createWorker(stockfishNetworkRef.current ?? undefined)
     activeId.current = 0
     setBusy(null)
@@ -240,7 +354,7 @@ export function KC0App() {
           const whiteScore = toWhite(r.score)
           iterationSwing = previousIterationScore === null ? null : Math.abs(whiteScore - previousIterationScore)
           previousIterationScore = whiteScore
-          setInfo({ depth: r.depth, score: whiteScore, nodes: r.nodes, line: lineToSan(r.line), iterationSwing })
+          setInfo({ depth: r.depth, score: whiteScore, nodes: r.nodes, line: lineToSan(r.line), nps: r.nps, seldepth: r.seldepth, iterationSwing })
         }
       })
       setBusy(null)
@@ -254,6 +368,8 @@ export function KC0App() {
         nodes: res.nodes,
         line: lineToSan(res.line),
         ms: res.ms,
+        nps: res.nps,
+        seldepth: res.seldepth,
         iterationSwing,
       })
       if (!res.move) return
@@ -265,6 +381,53 @@ export function KC0App() {
     },
     [algo, bookEnabled, busy, depth, engineBackend, engineProfile, evaluationMode, lineToSan, moves, nnueModel, polyglotBook, pos, profileSettings, quickMoves, request, searchDepth, searchTimeMs, moveTimeMs, startFen, staticEval, stockfishStatus, timeSec],
   )
+
+  useEffect(() => {
+    setCandidateResults([])
+  }, [moves, startFen])
+
+  const compareCandidates = useCallback(async () => {
+    if (busy || result || !legal.length) return
+    if (engineBackend === "stockfish" && stockfishStatus !== "ready") {
+      setMessage("Load a compatible Stockfish network before candidate analysis.")
+      return
+    }
+    setBusy("analyze")
+    setCandidateResults([])
+    const results: { move: Move; score: number; line: string; nodes: number }[] = []
+    const rootSide = pos.side
+    const candidateDepth = Math.min(searchDepth, 5)
+    try {
+      for (const move of legal.slice(0, 6)) {
+        const child = pos.copy()
+        child.push(move)
+        let whiteScore: number
+        let nodes = 0
+        let continuation: Move[] = []
+        const terminal = child.result()
+        if (terminal) whiteScore = terminal === "1-0" ? SearchEngine.MATE : terminal === "0-1" ? -SearchEngine.MATE : 0
+        else {
+          const req: Req = engineBackend === "stockfish"
+            ? { type: "stockfish-search", fen: child.fen(), depth: candidateDepth, timeMs: 350 }
+            : { type: "search", fen: child.fen(), moves: [], depth: candidateDepth, timeMs: 350, evalMode: evaluationMode, model: nnueModel }
+          const response = await request(req)
+          if (response.type !== "done") throw new Error(response.type === "error" ? response.message : "Candidate search ended unexpectedly.")
+          whiteScore = child.side === "w" ? response.score : -response.score
+          nodes = response.nodes
+          continuation = response.line
+        }
+        const score = rootSide === "w" ? whiteScore : -whiteScore
+        results.push({ move, score, nodes, line: lineToSan([move, ...continuation]) })
+        results.sort((a, b) => rootSide === "w" ? b.score - a.score : a.score - b.score)
+        setCandidateResults([...results])
+        setMessage(`Candidate analysis ${results.length}/6 · ${sanForMove(pos, move)} · ${formatScore(whiteScore)} white perspective`)
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Candidate analysis could not be completed.")
+    } finally {
+      setBusy(null)
+    }
+  }, [busy, engineBackend, evaluationMode, legal, lineToSan, nnueModel, pos, request, result, searchDepth, stockfishStatus])
 
   useEffect(() => {
     if (engineTurn && !busy && !pending) {
@@ -298,6 +461,7 @@ export function KC0App() {
   }
 
   const reset = (fen = START_FEN, ms: Move[] = []) => {
+    savedResultKey.current = null
     cancel()
     setStartFen(fen)
     setFenText(fen)
@@ -357,6 +521,96 @@ export function KC0App() {
     }
   }
 
+  const analyzeGame = useCallback(async (game: GameRecord) => {
+    if (stockfishStatus !== "ready" || !stockfishNetworkFingerprint) throw new Error("Load a compatible Stockfish .nnue network and wait for its SHA-256 fingerprint before requesting reference analysis.")
+    if (busy) throw new Error("Wait for the current engine search to finish first.")
+    setBusy("analyze")
+    const referenceEngine = `Stockfish 19 WASM · ${stockfishNetworkName ?? "loaded network"} · SHA-256 ${stockfishNetworkFingerprint} · depth 8 / 350 ms`
+    const position = new Position(game.initialFen)
+    const mistakes = []
+    try {
+      const reviewPlies = new Set(game.reviewPlies ?? game.moves.map((_, index) => index + 1))
+      if (!reviewPlies.size) throw new Error("This game has no KC0-controlled moves to analyze.")
+      let reviewedPlies = 0
+      for (let index = 0; index < game.moves.length; index++) {
+        const chosenMove = game.moves[index]
+        const legalMove = position.legalMoves().find((move) => sameMove(move, chosenMove))
+        if (!legalMove) throw new Error(`Stored move ${index + 1} is illegal; this game cannot be analyzed safely.`)
+        if (!reviewPlies.has(index + 1)) { position.push(legalMove); continue }
+        reviewedPlies++
+        const mover = position.side
+        const before = await request({ type: "stockfish-search", fen: position.fen(), depth: 8, timeMs: 350 })
+        if (before.type !== "done") throw new Error(before.type === "error" ? before.message : "Stockfish reference search stopped unexpectedly.")
+        if (!before.move) throw new Error(`Stockfish returned no legal candidate on ply ${index + 1}.`)
+        const bestEvaluationBeforeWhite = mover === "w" ? before.score : -before.score
+        const after = position.copy()
+        after.push(legalMove)
+        let evaluationAfterWhite: number
+        const terminal = after.result()
+        if (terminal) evaluationAfterWhite = terminal === "1-0" ? SearchEngine.MATE : terminal === "0-1" ? -SearchEngine.MATE : 0
+        else {
+          const afterSearch = await request({ type: "stockfish-search", fen: after.fen(), depth: 8, timeMs: 350 })
+          if (afterSearch.type !== "done") throw new Error(afterSearch.type === "error" ? afterSearch.message : "Stockfish continuation search stopped unexpectedly.")
+          evaluationAfterWhite = after.side === "w" ? afterSearch.score : -afterSearch.score
+        }
+        const record = buildMistakeRecord({
+          gameId: game.id,
+          ply: index + 1,
+          position: position.copy(),
+          chosenMove: legalMove,
+          evaluationBeforeWhite: bestEvaluationBeforeWhite,
+          evaluationAfterWhite,
+          bestMove: before.move,
+          bestContinuation: before.line.length ? before.line : [before.move],
+          bestEvaluationBeforeWhite,
+          referenceEngine,
+        })
+        if (record) mistakes.push(record)
+        position.push(legalMove)
+        setMessage(`Reference analysis ${reviewedPlies}/${reviewPlies.size} KC0 plies · ${mistakes.length} qualifying positions`)
+      }
+      await replaceMistakesForGame(game.id, mistakes)
+      await saveGame({ ...game, reviewStatus: "reviewed", referenceEngine })
+      setReviewRevision((revision) => revision + 1)
+      return mistakes.length
+    } finally {
+      setBusy(null)
+    }
+  }, [busy, request, stockfishNetworkFingerprint, stockfishNetworkName, stockfishStatus])
+
+  const runArenaTournament = useCallback(async (options: { games: number; mode: ArenaMatchMode; challenge: boolean; challengeStartIndex: number; challengeSeriesId: string; tournamentId: string; depth: number; timeMs: number; openingSet: "balanced" | "open-game"; networkFingerprint: string }) => {
+    if (busy) throw new Error("Wait for the current search to finish before starting an arena match.")
+    if (options.mode !== "kc0-kc0" && (stockfishStatus !== "ready" || !options.networkFingerprint)) throw new Error("Load a compatible Stockfish network and wait for its SHA-256 fingerprint before running this match format.")
+    arenaCancelled.current = false
+    setBusy("analyze")
+    try {
+      return await runVerifiedArena({
+        ...options,
+        networkName: stockfishNetworkName ?? "loaded network",
+        networkFingerprint: options.networkFingerprint,
+        cancelled: () => arenaCancelled.current,
+        onProgress: setMessage,
+      }, async (fen, engine, searchDepth, timeMs) => {
+        let actualDepth = 0
+        const requestData: Req = engine === "stockfish"
+          ? { type: "stockfish-search", fen, depth: searchDepth, timeMs }
+          : { type: "search", fen, moves: [], depth: searchDepth, timeMs, evalMode: "classical", model: null }
+        const response = await request(requestData, (item) => {
+          if (item.type === "info") actualDepth = item.depth
+        })
+        if (response.type !== "done") throw new Error(response.type === "error" ? response.message : "Engine search ended unexpectedly.")
+        return { move: response.move, score: response.score, line: response.line, nodes: response.nodes, ms: response.ms, depth: actualDepth || searchDepth }
+      })
+    } finally {
+      setBusy(null)
+    }
+  }, [busy, request, stockfishNetworkName, stockfishStatus])
+
+  const stopArena = useCallback(() => {
+    arenaCancelled.current = true
+    cancel()
+  }, [cancel])
+
   const downloadPgn = () => {
     const text = exportPgn(startFen, moves, result ?? "*")
     setPgnText(text)
@@ -397,9 +651,9 @@ export function KC0App() {
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-5">
         <KC0Wordmark />
         <div className="flex items-center gap-3">
-          <span className="hidden rounded-full border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground sm:inline-flex">KC0 V{KC0_ENGINE_VERSION} <span className="mx-2 text-primary">/</span> research build</span>
-          <Button variant="outline" className="h-11 border-border bg-card px-3" onClick={toggleTheme} aria-label={`Switch to ${lightTheme ? "dark" : "light"} theme`}>
-            <span className="mr-2 text-primary" aria-hidden="true">{lightTheme ? "◐" : "◑"}</span>{lightTheme ? "Light" : "Dark"}
+          <span className="hidden rounded-full border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground sm:inline-flex">KC0 V3 <span className="mx-2 text-primary">/</span> core {KC0_ENGINE_VERSION}</span>
+          <Button variant="outline" className="h-11 border-border bg-card px-3" onClick={toggleTheme} aria-label={`Switch theme from ${uiTheme} to ${uiTheme === "minimal-white" ? "obsidian" : "minimal white"}`}>
+            <span className="mr-2 text-primary" aria-hidden="true">◑</span>{uiTheme === "minimal-white" ? "Minimal" : "Palette"}
           </Button>
         </div>
       </header>
@@ -412,7 +666,8 @@ export function KC0App() {
           </div>
           <div className="flex items-center gap-4 font-mono text-xs text-muted-foreground">
             <span>DEPTH <b className="ml-1 text-foreground">{info?.depth ?? searchDepth}</b></span>
-            <span>NPS <b className="ml-1 text-foreground">{info?.ms ? Math.round(info.nodes * 1000 / info.ms).toLocaleString() : "—"}</b></span>
+            <span>SEL <b className="ml-1 text-foreground">{info?.seldepth ?? "—"}</b></span>
+            <span>NPS <b className="ml-1 text-foreground">{info?.nps?.toLocaleString() ?? (info?.ms ? Math.round(info.nodes * 1000 / info.ms).toLocaleString() : "—")}</b></span>
           </div>
         </div>
         <div className="flex items-stretch gap-2">
@@ -436,6 +691,7 @@ export function KC0App() {
               hint={hint}
               boardTheme={boardTheme}
               pieceSet={pieceSet}
+              animationsEnabled={animationsEnabled}
               onSquare={onSquare}
             />
             {pending && (
@@ -474,18 +730,19 @@ export function KC0App() {
             {busy ? (busy === "analyze" ? "Analyzing…" : "Engine thinking…") : `Eval ${formatScore(info?.score ?? staticEval)}`}
           </span>
         </div>
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           <Button className="h-11" onClick={() => reset()}>New</Button>
           <Button className="h-11" variant="secondary" onClick={undo} disabled={!moves.length}>Undo</Button>
           <Button className="h-11" variant="secondary" onClick={() => setFlipped((f) => !f)}>Flip</Button>
           <Button className="h-11" variant="secondary" onClick={() => search("move")} disabled={!!busy || !!result}>Engine move</Button>
           <Button className="h-11" variant="secondary" onClick={() => search("analyze")} disabled={!!busy || !!result}>Analyze</Button>
+          <Button className="h-11" variant="secondary" onClick={() => void compareCandidates()} disabled={!!busy || !!result}>Compare lines</Button>
           <Button className="h-11" variant="outline" onClick={() => { if (busy === "move") setMode("two"); cancel() }} disabled={!busy}>Stop</Button>
         </div>
         <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-3">
           <label className={label}>
             Board theme
-            <select className={select} value={boardTheme} onChange={(event) => setBoardTheme(event.target.value as typeof boardTheme)}>
+            <select className={select} value={boardTheme} onChange={(event) => { const next = event.target.value as typeof boardTheme; setBoardTheme(next); void savePreference("kc0-board-theme", next) }}>
               <option value="sage">Sage</option>
               <option value="slate">Slate</option>
               <option value="sand">Sand</option>
@@ -493,20 +750,55 @@ export function KC0App() {
           </label>
           <label className={label}>
             Piece set
-            <select className={select} value={pieceSet} onChange={(event) => setPieceSet(event.target.value as typeof pieceSet)}>
+            <select className={select} value={pieceSet} onChange={(event) => { const next = event.target.value as typeof pieceSet; setPieceSet(next); void savePreference("kc0-piece-set", next) }}>
               <option value="provided">Provided set</option>
               <option value="neo">Neo</option>
               <option value="classic">Classic</option>
+            </select>
+          </label>
+          <label className={label}>
+            Interface theme
+            <select className={select} value={uiTheme} onChange={(event) => applyTheme(event.target.value as UiTheme)}>
+              <option value="obsidian">Obsidian</option>
+              <option value="midnight-purple">Midnight Purple</option>
+              <option value="cyber-blue">Cyber Blue</option>
+              <option value="emerald">Emerald</option>
+              <option value="classic-tournament">Classic Tournament</option>
+              <option value="minimal-white">Minimal White</option>
             </select>
           </label>
           <Button
             className="h-11 self-end text-sm sm:col-span-1"
             variant="outline"
             aria-pressed={soundEnabled}
-            onClick={() => setSoundEnabled((enabled) => !enabled)}
+            onClick={() => { const next = !soundEnabled; setSoundEnabled(next); void savePreference("kc0-sound-enabled", next) }}
           >
             Sound {soundEnabled ? "on" : "off"}
           </Button>
+          <label className={label}>
+            Sound cues
+            <select className={select} value={soundCategory} onChange={(event) => { const next = event.target.value as typeof soundCategory; setSoundCategory(next); void savePreference("kc0-sound-category", next) }}>
+              <option value="all">All move cues</option>
+              <option value="captures">Captures only</option>
+              <option value="alerts">Checks, castling, promotions</option>
+            </select>
+          </label>
+          <label className={label}>
+            Sound style
+            <select className={select} value={soundTheme} onChange={(event) => { const next = event.target.value as typeof soundTheme; setSoundTheme(next); void savePreference("kc0-sound-theme", next) }}>
+              <option value="soft">Soft</option>
+              <option value="classic">Classic</option>
+              <option value="arcade">Arcade</option>
+            </select>
+          </label>
+          <label className={label}>
+            Volume: {soundVolume}%
+            <input type="range" min={0} max={100} value={soundVolume} onChange={(event) => { const next = Number(event.target.value); setSoundVolume(next); void savePreference("kc0-sound-volume", next) }} className="h-11 w-full accent-primary" />
+          </label>
+          <label className="flex h-11 items-center gap-2 self-end text-xs font-medium text-muted-foreground">
+            <input type="checkbox" checked={animationsEnabled} onChange={(event) => { const next = event.target.checked; setAnimationsEnabled(next); document.documentElement.dataset.animations = next ? "on" : "off"; void savePreference("kc0-animations-enabled", next) }} className="size-4 accent-primary" />
+            Animations
+          </label>
         </div>
       </section>
 
@@ -526,6 +818,19 @@ export function KC0App() {
             <select className={select} value={algo} onChange={(e) => setAlgo(e.target.value as Algo)} disabled={engineBackend === "stockfish"}>
               <option value="alphabeta">Alpha-beta (PVS)</option>
               <option value="mcts">MCTS (PUCT)</option>
+            </select>
+          </label>
+          <label className={`${label} col-span-2`}>
+            Thinking mode
+            <select className={select} value={thinkingMode} onChange={(event) => applyThinkingMode(event.target.value as ThinkingMode)} disabled={engineBackend === "stockfish"}>
+              <option value="fast">Fast Thinking</option>
+              <option value="deep">Deep Thinking</option>
+              <option value="maximum">Maximum Strength · maximum configured resources</option>
+              <option value="tactical">Tactical Thinking · deeper alpha-beta</option>
+              <option value="strategic">Strategic Thinking · MCTS / PUCT</option>
+              <option value="endgame">Endgame Thinking · deeper search cap</option>
+              <option value="neural" disabled={!nnueModel}>Neural Thinking{nnueModel ? "" : " · load a model first"}</option>
+              <option value="experimental">Experimental Thinking · MCTS + hybrid</option>
             </select>
           </label>
           <label className={`${label} col-span-2`}>
@@ -574,7 +879,7 @@ export function KC0App() {
             Evaluation mode
             <select id="evaluation-mode" className={select} value={evaluationMode} onChange={(e) => setEvaluationMode(e.target.value as EvaluationMode)} disabled={engineBackend === "stockfish"}>
               <option value="classical">Classical evaluation</option>
-              <option value="neural">{nnueModel ? "NNUE evaluation" : "NNUE (falls back until model loaded)"}</option>
+              <option value="neural" disabled={!nnueModel}>{nnueModel ? "NNUE evaluation" : "NNUE (load a KC0 model first)"}</option>
               <option value="hybrid">Hybrid classical + NNUE</option>
             </select>
           </label>
@@ -586,7 +891,7 @@ export function KC0App() {
             Time limit: {Math.min(timeSec, Math.floor(profileSettings.maxTimeMs / 1000))}s
             <input type="range" min={1} max={Math.floor(profileSettings.maxTimeMs / 1000)} value={Math.min(timeSec, Math.floor(profileSettings.maxTimeMs / 1000))} onChange={(e) => setTimeSec(Number(e.target.value))} className="h-11 w-full accent-primary" disabled={algo === "mcts"} />
           </label>
-          <p className="col-span-2 text-xs leading-relaxed text-muted-foreground">{profileSettings.label} caps depth at {profileSettings.maxDepth}, search time at {Math.floor(profileSettings.maxTimeMs / 1000)}s, and selects {profileSettings.defaultEvaluationMode} as its evaluation default. Hybrid falls back to classical until a KC0 NNUE model is loaded. Search uses one browser worker; multi-threading is unavailable in this build.</p>
+          <p className="col-span-2 text-xs leading-relaxed text-muted-foreground">{profileSettings.label} caps depth at {profileSettings.maxDepth}, search time at {Math.floor(profileSettings.maxTimeMs / 1000)}s, and selects {profileSettings.defaultEvaluationMode} as its evaluation default. Thinking modes map to real search depth, time, algorithm or evaluator settings; Maximum Strength means the highest configured resource cap, not a verified strength ranking. Search uses one browser worker; multi-threading is unavailable in this build.</p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3 text-sm">
@@ -603,9 +908,21 @@ export function KC0App() {
           ) : (
             <p className="text-muted-foreground">No search yet. Static eval {formatScore(staticEval)}.</p>
           )}
-          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Eval is a centipawn engine score, not win probability. Last-depth change is a search-stability signal, not calibrated confidence. One principal line is shown; W/D/L estimates and multi-line analysis are not yet implemented.</p>
+          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Eval is a centipawn engine score, not win probability. Last-depth change is a search-stability signal, not calibrated confidence. W/D/L and uncertainty estimates are hidden until calibrated against suitable data.</p>
           <p className="mt-2 text-xs text-muted-foreground">Opening: {opening}</p>
         </div>
+        <section className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3" aria-labelledby="candidate-lines-title">
+          <div><h2 id="candidate-lines-title" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Candidate variation tree</h2><p className="mt-1 text-xs text-muted-foreground">Up to six legal moves are searched individually; each node carries the engine&apos;s current best reply line and score.</p></div>
+          {candidateResults.length ? <ol role="tree" className="flex flex-col gap-2">
+            {candidateResults.map((candidate, index) => <li key={moveUci(candidate.move)} role="treeitem" aria-level={1} className="rounded-md border border-border/70 bg-background/60 p-2">
+              <details>
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium"><span>{index + 1}. {sanForMove(pos, candidate.move)} · {formatScore(candidate.score)} for {pos.side === "w" ? "White" : "Black"}</span><span className="font-mono text-muted-foreground">{candidate.nodes.toLocaleString()} nodes</span></summary>
+                <p className="mt-2 break-words font-mono text-xs">{candidate.line}</p>
+                <Button className="mt-2 h-8" variant="outline" onClick={() => { setMoves((previous) => [...previous, candidate.move]); setHint(null) }}>Play this candidate</Button>
+              </details>
+            </li>)}
+          </ol> : <p className="rounded-md border border-dashed border-border p-3 text-xs text-muted-foreground">No candidate lines yet. Compare lines to search the first six legal moves in this position.</p>}
+        </section>
 
         <div className="rounded-lg border border-border bg-card p-3">
           <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Moves</h2>
@@ -641,6 +958,8 @@ export function KC0App() {
           {message && <p className="text-sm text-destructive" role="status">{message}</p>}
         </div>
 
+        <Arena stockfishReady={stockfishStatus === "ready"} networkName={stockfishNetworkName} networkFingerprint={stockfishNetworkFingerprint} progress={message} refreshKey={reviewRevision} onRecordSaved={() => setReviewRevision((revision) => revision + 1)} onRun={runArenaTournament} onStop={stopArena} />
+        <MistakeReview onAnalyzeGame={analyzeGame} stockfishReady={stockfishStatus === "ready" && !!stockfishNetworkFingerprint} refreshKey={reviewRevision} />
         <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
           <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Diagnostics</h2>
           <div className="grid grid-cols-2 gap-2">

@@ -1,4 +1,5 @@
-import { MCTSEngine, Position, SearchEngine, parseSquare, perft, runSelfTests, START_FEN, type Move } from "./engine"
+import { MCTSEngine, Position, SearchEngine, perft, runSelfTests, START_FEN, type Move } from "./engine"
+import { parseUciInfo, parseUciMove, parseUciPv } from "./uci"
 
 export type WorkerRequest =
   | { id: number; type: "search"; fen: string; moves: Move[]; depth: number; timeMs: number; evalMode?: "classical" | "neural" | "hybrid"; model?: import("./nnue").NnueModel | null }
@@ -9,8 +10,8 @@ export type WorkerRequest =
   | { id: number; type: "benchmark"; depth: number }
 
 export type WorkerResponse =
-  | { id: number; type: "info"; depth: number; score: number; nodes: number; line: Move[] }
-  | { id: number; type: "done"; move: Move | null; score: number; line: Move[]; nodes: number; ms: number }
+  | { id: number; type: "info"; depth: number; score: number; nodes: number; line: Move[]; seldepth?: number; nps?: number }
+  | { id: number; type: "done"; move: Move | null; score: number; line: Move[]; nodes: number; ms: number; seldepth?: number; nps?: number }
   | { id: number; type: "stockfish-status"; status: "loading" | "ready" | "error"; message?: string }
   | { id: number; type: "selftest"; results: { name: string; ok: boolean; detail: string }[] }
   | { id: number; type: "benchmark"; rows: { name: string; nodes: number; ms: number; nps: number }[] }
@@ -22,7 +23,7 @@ type StockfishInstance = {
   listen: (data: string) => void
   onError: (message: string) => void
 }
-type ActiveStockfishSearch = { id: number; fen: string; startedAt: number; score: number; nodes: number }
+type ActiveStockfishSearch = { id: number; fen: string; startedAt: number; score: number; nodes: number; seldepth?: number; nps?: number; line: Move[] }
 
 const engine = new SearchEngine()
 const mcts = new MCTSEngine()
@@ -64,15 +65,16 @@ function onStockfishOutput(raw: string) {
   const active = activeStockfishSearch
   if (!active) return
   if (line.startsWith("info ")) {
-    const depth = Number(line.match(/(?:^|\s)depth (\d+)/)?.[1])
-    const nodes = Number(line.match(/(?:^|\s)nodes (\d+)/)?.[1])
-    const scoreMatch = line.match(/(?:^|\s)score (cp|mate) (-?\d+)/)
-    if (Number.isFinite(nodes)) active.nodes = nodes
-    if (scoreMatch) {
-      const value = Number(scoreMatch[2])
-      active.score = scoreMatch[1] === "mate" ? Math.sign(value) * (SearchEngine.MATE - Math.abs(value) * 2) : value
-      if (Number.isFinite(depth)) {
-        post({ id: active.id, type: "info", depth, score: active.score, nodes: active.nodes, line: [] })
+    const parsed = parseUciInfo(line)
+    if (!parsed) return
+    if (parsed.nodes !== undefined) active.nodes = parsed.nodes
+    if (parsed.nps !== undefined) active.nps = parsed.nps
+    if (parsed.seldepth !== undefined) active.seldepth = parsed.seldepth
+    if (parsed.pv.length) active.line = parseUciPv(new Position(active.fen), parsed.pv)
+    if (parsed.score) {
+      active.score = parsed.score.kind === "mate" ? Math.sign(parsed.score.value) * (SearchEngine.MATE - Math.abs(parsed.score.value) * 2) : parsed.score.value
+      if (parsed.depth !== undefined) {
+        post({ id: active.id, type: "info", depth: parsed.depth, score: active.score, nodes: active.nodes, line: active.line, seldepth: active.seldepth, nps: active.nps })
       }
     }
     return
@@ -82,13 +84,10 @@ function onStockfishOutput(raw: string) {
     const position = new Position(active.fen)
     let move: Move | null = null
     if (uci && uci !== "(none)" && uci !== "0000" && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) {
-      const from = parseSquare(uci.slice(0, 2))
-      const to = parseSquare(uci.slice(2, 4))
-      const promotion = uci[4] ?? ""
-      move = position.legalMoves().find((candidate) => candidate.frm === from && candidate.to === to && candidate.promotion === promotion) ?? null
+      move = parseUciMove(position, uci)
     }
     activeStockfishSearch = null
-    post({ id: active.id, type: "done", move, score: active.score, line: move ? [move] : [], nodes: active.nodes, ms: performance.now() - active.startedAt })
+    post({ id: active.id, type: "done", move, score: active.score, line: active.line.length ? active.line : move ? [move] : [], nodes: active.nodes, ms: performance.now() - active.startedAt, seldepth: active.seldepth, nps: active.nps })
   }
 }
 
@@ -119,7 +118,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     const startedAt = performance.now()
     if (request.type === "stockfish-search") {
       if (!stockfish) throw new Error("Load a compatible .nnue network before choosing Stockfish.")
-      activeStockfishSearch = { id: request.id, fen: request.fen, startedAt, score: 0, nodes: 0 }
+      activeStockfishSearch = { id: request.id, fen: request.fen, startedAt, score: 0, nodes: 0, line: [] }
       stockfish.uci(`position fen ${request.fen}`)
       const depth = Math.max(1, Math.min(30, Math.floor(request.depth)))
       const timeMs = Number.isFinite(request.timeMs) ? Math.max(1, Math.min(120000, Math.floor(request.timeMs!))) : null
