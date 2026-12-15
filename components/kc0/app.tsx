@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Board } from "@/components/kc0/board"
 import { KC0Mark, KC0Wordmark } from "@/components/kc0/brand"
 import {
-  START_FEN, KC0_ENGINE_VERSION, ENGINE_PROFILES, Position, SearchEngine, exportPgn, moveUci, openingName, parsePgn, sameMove, sanForMove, type EngineProfile, type Move,
+  START_FEN, KC0_ENGINE_VERSION, ENGINE_PROFILES, Position, SearchEngine, exportPgn, moveUci, openingName, parsePgn, sameMove, sanForMove, squareName, type EngineProfile, type Move,
 } from "@/lib/kc0/engine"
 import type { WorkerRequest, WorkerResponse } from "@/lib/kc0/worker"
 import { NeuralLab } from "@/components/kc0/neural-lab"
@@ -211,6 +211,7 @@ export function KC0App() {
   const searchTimeMs = Math.min(timeSec * 1000, profileSettings.maxTimeMs)
   const moveTimeMs = quickMoves ? Math.min(searchTimeMs, 250) : searchTimeMs
   const lastMove = moves.length ? moves[moves.length - 1] : null
+  const checkmatedSquare = pos.kingSquare(pos.side)
 
   useEffect(() => {
     const previousCount = previousMoveCount.current
@@ -709,14 +710,18 @@ export function KC0App() {
               </div>
             )}
             {result && (
-              <div className="absolute inset-0 z-30 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm" role="status" aria-live="assertive">
-                <div className="flex w-full max-w-xs flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center shadow-xl">
-                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Game over</p>
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center p-3 sm:p-5" role="status" aria-live="assertive">
+                <div className="pointer-events-auto flex w-full max-w-sm flex-col items-center gap-2 rounded-xl border border-border bg-card/95 p-4 text-center shadow-xl backdrop-blur-sm sm:p-5">
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
+                    {result === "1/2-1/2" ? "Game over · Draw" : `Checkmate${checkmatedSquare === null ? "" : ` · ${squareName(checkmatedSquare)}`}`}
+                  </p>
                   <h2 className="text-2xl font-semibold text-balance">
                     {result === "1/2-1/2" ? "Draw" : `${result === "1-0" ? "White" : "Black"} wins`}
                   </h2>
                   <p className="text-sm text-muted-foreground">
-                    {result === "1/2-1/2" ? "The game ended in a draw." : "Checkmate."}
+                    {result === "1/2-1/2"
+                      ? "The game ended in a draw."
+                      : `${pos.side === "w" ? "White" : "Black"} king is checkmated${checkmatedSquare === null ? "." : ` on ${squareName(checkmatedSquare)}.`}`}
                   </p>
                   <Button className="mt-1 h-11 w-full" onClick={() => reset()}>New game</Button>
                 </div>
