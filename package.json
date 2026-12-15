@@ -17,6 +17,7 @@
     "cn": "^0.5.2",
     "lucide-react": "^1.16.0",
     "next": "16.4.6",
+    "polyglot-book-js": "^1.0.0",
     "react": "^19",
     "react-dom": "^19",
     "recharts": "3.8.0",

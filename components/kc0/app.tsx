@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { choosePolyglotMove } from "@/lib/kc0/polyglot"
 import { Button } from "@/components/ui/button"
 import { Board } from "@/components/kc0/board"
 import { KC0Mark, KC0Wordmark } from "@/components/kc0/brand"
@@ -55,6 +56,8 @@ export function KC0App() {
   const [boardTheme, setBoardTheme] = useState<"sage" | "slate" | "sand">("sage")
   const [pieceSet, setPieceSet] = useState<"neo" | "classic" | "provided">("provided")
   const [soundEnabled, setSoundEnabled] = useState(false)
+  const [polyglotBook, setPolyglotBook] = useState<{ name: string; data: ArrayBuffer } | null>(null)
+  const [bookEnabled, setBookEnabled] = useState(true)
   const previousMoveCount = useRef(0)
 
   const toggleTheme = () => {
@@ -203,6 +206,20 @@ export function KC0App() {
   const search = useCallback(
     async (purpose: "move" | "analyze") => {
       if (busy) return
+      if (purpose === "move" && bookEnabled && polyglotBook) {
+        try {
+          const bookMove = choosePolyglotMove(pos.fen(), polyglotBook.data, pos.legalMoves())
+          if (bookMove) {
+            setHint(null)
+            setInfo({ depth: 0, score: staticEval, nodes: 0, line: `Polyglot book · ${moveUci(bookMove)}` })
+            setMoves((previous) => [...previous, bookMove])
+            setMessage(`Book move: ${moveUci(bookMove)} · ${polyglotBook.name}`)
+            return
+          }
+        } catch (error) {
+          setMessage(error instanceof Error ? `Opening book error: ${error.message}` : "Opening book could not be read.")
+        }
+      }
       if (engineBackend === "stockfish" && stockfishStatus !== "ready") {
         setMessage("Load a Stockfish .nnue network in Neural Lab before searching.")
         return
@@ -238,7 +255,7 @@ export function KC0App() {
         setMoves((prev) => [...prev, res.move as Move])
       }
     },
-    [algo, busy, depth, engineBackend, engineProfile, evaluationMode, lineToSan, moves, nnueModel, pos, profileSettings, quickMoves, request, searchDepth, searchTimeMs, moveTimeMs, startFen, stockfishStatus, timeSec],
+    [algo, bookEnabled, busy, depth, engineBackend, engineProfile, evaluationMode, lineToSan, moves, nnueModel, polyglotBook, pos, profileSettings, quickMoves, request, searchDepth, searchTimeMs, moveTimeMs, startFen, staticEval, stockfishStatus, timeSec],
   )
 
   useEffect(() => {
@@ -311,6 +328,24 @@ export function KC0App() {
       setMessage(`Loaded ${parsed.moves.length} plies`)
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Invalid PGN")
+    }
+  }
+
+  const loadPolyglotBook = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ""
+    if (!file) return
+    if (file.size === 0 || file.size > 32 * 1024 * 1024 || file.size % 16 !== 0) {
+      setMessage("Polyglot books must be non-empty .bin files of 16-byte records, up to 32 MB.")
+      return
+    }
+    try {
+      const data = await file.arrayBuffer()
+      setPolyglotBook({ name: file.name, data })
+      setBookEnabled(true)
+      setMessage(`Loaded Polyglot book: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`)
+    } catch {
+      setMessage("Could not read the selected opening book.")
     }
   }
 
@@ -515,6 +550,18 @@ export function KC0App() {
               <option value="stockfish" disabled={stockfishStatus !== "ready"}>Stockfish 19 · WASM{stockfishStatus !== "ready" ? " · load .nnue first" : ""}</option>
             </select>
           </label>
+          <div className="col-span-2 flex flex-col gap-2 rounded-md border border-border/70 bg-background/60 p-3">
+            <label className={label} htmlFor="polyglot-book">Polyglot opening book (.bin)</label>
+            <input id="polyglot-book" type="file" accept=".bin,application/octet-stream" onChange={loadPolyglotBook} className="w-full text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-secondary-foreground" aria-describedby="polyglot-book-help" />
+            <p id="polyglot-book-help" className="text-xs leading-relaxed text-muted-foreground">{polyglotBook ? `${polyglotBook.name} loaded · matching legal moves are selected by book weight.` : "Load a Polyglot .bin file (16-byte records, up to 32 MB). KC0 uses it for book moves, then falls back to search."}</p>
+            {polyglotBook && <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input type="checkbox" checked={bookEnabled} onChange={(event) => setBookEnabled(event.target.checked)} className="size-4 accent-primary" />
+                Use book for engine moves
+              </label>
+              <Button type="button" variant="outline" className="h-9" onClick={() => { setPolyglotBook(null); setMessage("Opening book unloaded.") }}>Unload book</Button>
+            </div>}
+          </div>
           <label className={`${label} col-span-2`}>
             Evaluation mode
             <select id="evaluation-mode" className={select} value={evaluationMode} onChange={(e) => setEvaluationMode(e.target.value as EvaluationMode)} disabled={engineBackend === "stockfish"}>
