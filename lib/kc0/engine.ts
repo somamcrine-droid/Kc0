@@ -10,6 +10,7 @@ export const ENGINE_PROFILES: Record<EngineProfile, { label: string; defaultDept
   maximum: { label: "KC0 Maximum", defaultDepth: 6, maxDepth: 8, defaultTimeSec: 8, maxTimeMs: 20000, mctsSimulationsPerDepth: 240, defaultEvaluationMode: "hybrid" },
 }
 
+export const KC0_ENGINE_VERSION = "2.0.0"
 export const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 export const PIECE_VALUES: Record<string, number> = { p: 100, n: 320, b: 335, r: 500, q: 900, k: 0 }
 export const FILES = "abcdefgh"
@@ -381,6 +382,7 @@ for (const p of "PNBRQKpnbrqk") ZP[p] = Array.from({ length: 128 }, () => [rnd()
 const ZSIDE = [rnd(), rnd()]
 const ZCASTLE = Array.from({ length: 16 }, () => [rnd(), rnd()])
 const ZEP = Array.from({ length: 8 }, () => [rnd(), rnd()])
+const ZHALF = Array.from({ length: 101 }, () => [rnd(), rnd()])
 function zobrist(pos: Position): number {
   let a = 0
   let b = 0
@@ -394,6 +396,8 @@ function zobrist(pos: Position): number {
   "KQkq".split("").forEach((c, i) => { if (pos.castling.includes(c)) rights |= 1 << i })
   a ^= ZCASTLE[rights][0]; b ^= ZCASTLE[rights][1]
   if (pos.ep !== null) { a ^= ZEP[pos.ep & 7][0]; b ^= ZEP[pos.ep & 7][1] }
+  const halfmove = Math.min(pos.halfmove, 100)
+  a ^= ZHALF[halfmove][0]; b ^= ZHALF[halfmove][1]
   return (a >>> 0) * 1048576 + ((b >>> 0) & 0xfffff)
 }
 
@@ -571,11 +575,11 @@ export class SearchEngine {
     return s
   }
 
-  private hasNonPawnMaterial(pos: Position): boolean {
+  private hasNullMoveMaterial(pos: Position): boolean {
     for (let sq = 0; sq < 128; sq++) {
       if ((sq & 0x88) !== 0) continue
       const piece = pos.board[sq].toLowerCase()
-      if (piece === "n" || piece === "b" || piece === "r" || piece === "q") return true
+      if (piece === "r" || piece === "q") return true
     }
     return false
   }
@@ -583,7 +587,7 @@ export class SearchEngine {
   private negamax(pos: Position, depth: number, alpha: number, beta: number, ply: number, allowNullMove = true): [number, Move[]] {
     this.nodes++
     if ((this.nodes & 255) === 0 && this.timeUp()) throw new TimeoutSignal()
-    if (pos.halfmove >= 100) return [0, []]
+    if (pos.halfmove >= 100 || pos.insufficientMaterial()) return [0, []]
     const ph = pos.positionHistory
     if (ph.length >= 3 && ph.filter((s) => s === ph[ph.length - 1]).length >= 3) return [0, []]
     const inCheck = pos.inCheck()
@@ -602,7 +606,7 @@ export class SearchEngine {
       if (flag === 2 && s >= beta) return [s, []]
     }
     if (allowNullMove && !inCheck && depth >= 3 && ply > 0 &&
-      beta < SearchEngine.MATE - 1000 && beta > -SearchEngine.MATE + 1000 && this.hasNonPawnMaterial(pos)) {
+      beta < SearchEngine.MATE - 1000 && beta > -SearchEngine.MATE + 1000 && this.hasNullMoveMaterial(pos)) {
       const previousSide = pos.side
       const previousEp = pos.ep
       pos.side = previousSide === "w" ? "b" : "w"
@@ -668,9 +672,13 @@ export class SearchEngine {
     this.nodes = 0
     this.stopped = false
     this.deadline = timeLimitMs ? performance.now() + timeLimitMs : null
-    let best: Move | null = null
-    let bestScore = 0
-    let bestLine: Move[] = []
+    if (pos.isDraw()) {
+      this.deadline = null
+      return { move: null, score: 0, line: [], nodes: 0 }
+    }
+    let best: Move | null = pos.legalMoves()[0] ?? null
+    let bestScore = this.evaluate(pos)
+    let bestLine: Move[] = best ? [best] : []
     const INF = SearchEngine.INF
     for (let d = 1; d <= Math.max(1, depth); d++) {
       let window = d >= 3 ? 35 : INF
@@ -914,6 +922,11 @@ export function runSelfTests(): { name: string; ok: boolean; detail: string }[] 
     !!nullMoveResult.move && nullMovePosition.legalMoves().some((move) => sameMove(move, nullMoveResult.move)) && nullMovePosition.fen() === nullMoveFen, true)
   const kk = new Position("8/8/8/4k3/8/8/3K4/8 w - - 0 1")
   check("Insufficient material draw", kk.result(), "1/2-1/2")
+  const kbk = new Position("8/8/8/4k3/8/8/3K4/2B5 w - - 0 1")
+  check("Search recognizes king-and-bishop draw", new SearchEngine().search(kbk, 2).score, 0)
+  const timeoutPosition = new Position()
+  const timeoutResult = new SearchEngine().search(timeoutPosition, 8, 1)
+  check("Very short search keeps a legal fallback move", !!timeoutResult.move && timeoutPosition.legalMoves().some((move) => sameMove(move, timeoutResult.move)), true)
   const roundtrip = parsePgn(exportPgn(START_FEN, parsePgn("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6").moves)).moves.length
   check("PGN round trip", roundtrip, 6)
   return out

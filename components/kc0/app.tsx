@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Board } from "@/components/kc0/board"
 import { KC0Mark, KC0Wordmark } from "@/components/kc0/brand"
 import {
-  START_FEN, ENGINE_PROFILES, Position, SearchEngine, exportPgn, moveUci, openingName, parsePgn, sameMove, sanForMove, type EngineProfile, type Move,
+  START_FEN, KC0_ENGINE_VERSION, ENGINE_PROFILES, Position, SearchEngine, exportPgn, moveUci, openingName, parsePgn, sameMove, sanForMove, type EngineProfile, type Move,
 } from "@/lib/kc0/engine"
 import type { WorkerRequest, WorkerResponse } from "@/lib/kc0/worker"
 import { NeuralLab } from "@/components/kc0/neural-lab"
@@ -46,7 +46,7 @@ export function KC0App() {
   const [depth, setDepth] = useState(4)
   const [timeSec, setTimeSec] = useState(3)
   const [busy, setBusy] = useState<null | "move" | "analyze">(null)
-  const [info, setInfo] = useState<{ depth: number; score: number; nodes: number; line: string; ms?: number } | null>(null)
+  const [info, setInfo] = useState<{ depth: number; score: number; nodes: number; line: string; ms?: number; iterationSwing?: number | null } | null>(null)
   const [hint, setHint] = useState<Move | null>(null)
   const [fenText, setFenText] = useState(START_FEN)
   const [pgnText, setPgnText] = useState("")
@@ -233,8 +233,15 @@ export function KC0App() {
         : algo === "mcts"
           ? { type: "mcts", fen: startFen, moves, sims: purpose === "move" && quickMoves ? 24 : Math.max(60, searchDepth * profileSettings.mctsSimulationsPerDepth), evalMode: evaluationMode, model: nnueModel }
           : { type: "search", fen: startFen, moves, depth: searchDepth, timeMs: purpose === "move" ? moveTimeMs : searchTimeMs, evalMode: evaluationMode, model: nnueModel }
+      let previousIterationScore: number | null = null
+      let iterationSwing: number | null = null
       const res = await request(req, (r) => {
-        if (r.type === "info") setInfo({ depth: r.depth, score: toWhite(r.score), nodes: r.nodes, line: lineToSan(r.line) })
+        if (r.type === "info") {
+          const whiteScore = toWhite(r.score)
+          iterationSwing = previousIterationScore === null ? null : Math.abs(whiteScore - previousIterationScore)
+          previousIterationScore = whiteScore
+          setInfo({ depth: r.depth, score: whiteScore, nodes: r.nodes, line: lineToSan(r.line), iterationSwing })
+        }
       })
       setBusy(null)
       if (res.type !== "done") {
@@ -247,6 +254,7 @@ export function KC0App() {
         nodes: res.nodes,
         line: lineToSan(res.line),
         ms: res.ms,
+        iterationSwing,
       })
       if (!res.move) return
       if (purpose === "analyze") setHint(res.move)
@@ -389,7 +397,7 @@ export function KC0App() {
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-5">
         <KC0Wordmark />
         <div className="flex items-center gap-3">
-          <span className="hidden rounded-full border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground sm:inline-flex">v0.3.0 <span className="mx-2 text-primary">/</span> browser build</span>
+          <span className="hidden rounded-full border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground sm:inline-flex">KC0 V{KC0_ENGINE_VERSION} <span className="mx-2 text-primary">/</span> research build</span>
           <Button variant="outline" className="h-11 border-border bg-card px-3" onClick={toggleTheme} aria-label={`Switch to ${lightTheme ? "dark" : "light"} theme`}>
             <span className="mr-2 text-primary" aria-hidden="true">{lightTheme ? "◐" : "◑"}</span>{lightTheme ? "Light" : "Dark"}
           </Button>
@@ -590,10 +598,12 @@ export function KC0App() {
               <dt className="text-muted-foreground">Nodes</dt><dd>{info.nodes.toLocaleString()}</dd>
               {info.ms !== undefined && (<><dt className="text-muted-foreground">Time</dt><dd>{(info.ms / 1000).toFixed(2)}s</dd></>)}
               <dt className="text-muted-foreground">PV</dt><dd className="break-words font-mono text-xs">{info.line || "—"}</dd>
+              {info.depth > 1 && info.iterationSwing !== null && info.iterationSwing !== undefined && (<><dt className="text-muted-foreground">Last-depth change</dt><dd>{info.iterationSwing} cp</dd></>)}
             </dl>
           ) : (
             <p className="text-muted-foreground">No search yet. Static eval {formatScore(staticEval)}.</p>
           )}
+          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Eval is a centipawn engine score, not win probability. Last-depth change is a search-stability signal, not calibrated confidence. One principal line is shown; W/D/L estimates and multi-line analysis are not yet implemented.</p>
           <p className="mt-2 text-xs text-muted-foreground">Opening: {opening}</p>
         </div>
 
