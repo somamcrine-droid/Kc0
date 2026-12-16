@@ -145,10 +145,22 @@ export function Arena({ stockfishReady, networkName, networkFingerprint, progres
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">Match format
           <select className="h-10 rounded-md border border-input bg-background px-2 text-sm text-foreground" value={mode} onChange={(event) => setMode(event.target.value as ArenaMatchMode)} disabled={running}>
-            <option value="kc0-stockfish">KC0 V3 vs Stockfish 19</option>
-            <option value="stockfish-stockfish">Stockfish 19 vs Stockfish 19</option>
-            <option value="kc0-kc0">KC0 V3 vs KC0 V3 (same build)</option>
+            <optgroup label="Kao (KC0) vs engine">
+              <option value="kc0-stockfish">Kao (KC0 V3) vs Stockfish 19 · ready</option>
+              <option value="kc0-lc0" disabled>Kao vs Lc0 · integration pending</option>
+              <option value="kc0-berserk" disabled>Kao vs Berserk · integration pending</option>
+              <option value="kc0-ethereal" disabled>Kao vs Ethereal · integration pending</option>
+              <option value="kc0-rubichess" disabled>Kao vs RubiChess · integration pending</option>
+              <option value="kc0-koivisto" disabled>Kao vs Koivisto · integration pending</option>
+              <option value="kc0-community-mittens" disabled>Kao vs Community Mittens · integration pending</option>
+              <option value="kc0-torch" disabled>Kao vs Torch · not integrated</option>
+            </optgroup>
+            <optgroup label="Other tests">
+              <option value="stockfish-stockfish">Stockfish 19 vs Stockfish 19</option>
+              <option value="kc0-kc0">Kao (KC0 V3) vs Kao (KC0 V3)</option>
+            </optgroup>
           </select>
+          <p className="text-xs leading-relaxed text-muted-foreground">Stockfish is playable now. Other named matchups are shown for clarity but stay disabled until their compatible engine runtimes and uploaded files are supported.</p>
         </label>
         <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">Tournament games
           <select className="h-10 rounded-md border border-input bg-background px-2 text-sm text-foreground" value={gameCount} onChange={(event) => setGameCount(Number(event.target.value))} disabled={running}>
