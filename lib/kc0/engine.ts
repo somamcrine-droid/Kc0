@@ -511,6 +511,7 @@ export class SearchEngine {
   deadline: number | null = null
   stopped = false
   killers = new Map<number, (Move | null)[]>()
+  counterMoves = new Map<number, Move>()
   history = new Map<number, number>()
   continuationHistory = new Map<number, number>()
   previousMoves: (Move | null)[] = new Array(130).fill(null)
@@ -607,8 +608,10 @@ export class SearchEngine {
 
   evaluate(pos: Position): number {
     const classical = this.evaluateWhite(pos)
-    const neural = this.nnueModel ? evaluateNnueWhite(pos, this.nnueModel) : classical
-    const whiteScore = this.evaluationMode === "neural" ? neural : this.evaluationMode === "hybrid" ? Math.round(classical * 0.5 + neural * 0.5) : classical
+    const model = this.nnueModel
+    const hasTrainedModel = !!model && Number.isSafeInteger(model.trainedExamples) && model.trainedExamples > 0
+    const neural = hasTrainedModel ? evaluateNnueWhite(pos, model) : classical
+    const whiteScore = this.evaluationMode === "neural" ? neural : this.evaluationMode === "hybrid" && hasTrainedModel ? Math.round(classical * 0.5 + neural * 0.5) : classical
     return pos.side === "w" ? whiteScore : -whiteScore
   }
 
@@ -660,6 +663,8 @@ export class SearchEngine {
     if (sameMove(m, k[0])) return 1_000_000
     if (sameMove(m, k[1])) return 999_000
     const previous = this.previousMoves[ply]
+    const previousSide = pos.side === "w" ? "b" : "w"
+    if (previous && sameMove(m, this.counterMoves.get(this.hkey(previousSide, previous)))) return 998_000
     const history = this.history.get(this.hkey(pos.side, m)) ?? 0
     const continuation = previous ? this.continuationHistory.get(this.continuationKey(pos.side, m, previous)) ?? 0 : 0
     return history + continuation
@@ -687,8 +692,12 @@ export class SearchEngine {
     this.nodes++
     this.seldepth = Math.max(this.seldepth, ply)
     if (this.stopped || ((this.nodes & 255) === 0 && this.timeUp())) throw new TimeoutSignal()
-    if (pos.halfmove >= 100 || pos.insufficientMaterial() || this.isRepetitionDraw(pos, historyStart)) return 0
     const inCheck = pos.inCheck()
+    if (pos.halfmove >= 100 || pos.insufficientMaterial() || this.isRepetitionDraw(pos, historyStart)) {
+      const terminalMoves = pos.legalMoves()
+      if (!terminalMoves.length && inCheck) return -SearchEngine.MATE + ply
+      return 0
+    }
     let moves: Move[]
     if (inCheck) {
       moves = pos.legalMoves()
@@ -761,8 +770,12 @@ export class SearchEngine {
     this.nodes++
     this.seldepth = Math.max(this.seldepth, ply)
     if (this.stopped || ((this.nodes & 255) === 0 && this.timeUp())) throw new TimeoutSignal()
-    if (pos.halfmove >= 100 || pos.insufficientMaterial() || this.isRepetitionDraw(pos, historyStart)) return [0, []]
     const inCheck = pos.inCheck()
+    if (pos.halfmove >= 100 || pos.insufficientMaterial() || this.isRepetitionDraw(pos, historyStart)) {
+      const terminalMoves = pos.legalMoves()
+      if (!terminalMoves.length && inCheck) return [-SearchEngine.MATE + ply, []]
+      return [0, []]
+    }
     if (depth <= 0 && !inCheck) return [this.quiescence(pos, alpha, beta, ply, historyStart), []]
     if (depth <= 0) depth = 1
     else if (inCheck) depth += 1
@@ -855,6 +868,7 @@ export class SearchEngine {
           const k = this.killers.get(ply) ?? [null, null]
           if (!sameMove(k[0], move)) { k[1] = k[0]; k[0] = move }
           this.killers.set(ply, k)
+          if (previousMove) this.counterMoves.set(this.hkey(side === "w" ? "b" : "w", previousMove), move)
           const bonus = Math.min(16_384, depth * depth * 24 + 32)
           this.updateMoveHistory(pos.side, move, this.previousMoves[ply], bonus)
           for (const failed of searchedQuiets) {
@@ -958,15 +972,15 @@ export class SearchEngine {
     this.previousMoves.fill(null)
     this.stopped = false
     this.deadline = timeLimitMs ? startedAt + timeLimitMs : null
-    if (pos.isDraw()) {
-      this.deadline = null
-      return { move: null, score: 0, line: [], nodes: 0, stats: this.statsAtDepth(0, startedAt) }
-    }
     const rootMoves = pos.legalMoves()
     if (!rootMoves.length) {
       this.deadline = null
       const score = pos.inCheck() ? -SearchEngine.MATE : 0
       return { move: null, score, line: [], nodes: 0, stats: this.statsAtDepth(0, startedAt) }
+    }
+    if (pos.isDraw()) {
+      this.deadline = null
+      return { move: null, score: 0, line: [], nodes: 0, stats: this.statsAtDepth(0, startedAt) }
     }
     let best: Move | null = rootMoves[0]
     let bestScore = this.evaluate(pos)

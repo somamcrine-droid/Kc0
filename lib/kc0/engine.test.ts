@@ -1,7 +1,44 @@
 import { describe, expect, it } from "vitest"
 import { Position, SearchEngine, moveUci, runSelfTests, staticExchangeScore, type Move } from "./engine"
+import { createNnueModel } from "./nnue"
 
 describe("KC0 V4.1 search", () => {
+  it("keeps untrained NNUE weights out of move evaluation", () => {
+    const position = new Position()
+    const classical = new SearchEngine().evaluate(position)
+    const model = createNnueModel()
+    model.outputBias = 1
+
+    const engine = new SearchEngine()
+    engine.nnueModel = model
+    engine.evaluationMode = "neural"
+    expect(engine.evaluate(position)).toBe(classical)
+
+    model.trainedExamples = 1
+    expect(engine.evaluate(position)).not.toBe(classical)
+    engine.evaluationMode = "hybrid"
+    expect(engine.evaluate(position)).not.toBe(classical)
+  })
+
+  it("prioritizes a learned countermove reply during ordering", () => {
+    const position = new Position()
+    const response = position.legalMoves().find((move) => moveUci(move) === "e2e4")!
+    const previousPosition = new Position()
+    previousPosition.push(previousPosition.legalMoves().find((move) => moveUci(move) === "e2e4")!)
+    const previous = previousPosition.legalMoves().find((move) => moveUci(move) === "e7e5")!
+    const engine = new SearchEngine()
+    const internals = engine as unknown as {
+      previousMoves: (Move | null)[]
+      counterMoves: Map<number, Move>
+      hkey: (side: string, move: Move) => number
+      ordered: (pos: Position, moves: Move[], tt: Move | null, ply: number) => Move[]
+    }
+    internals.previousMoves[0] = previous
+    internals.counterMoves.set(internals.hkey("b", previous), response)
+
+    expect(moveUci(internals.ordered(position, position.legalMoves(), null, 0)[0])).toBe("e2e4")
+  })
+
   it("recognizes a winning exchange instead of sorting only by MVV-LVA", () => {
     const position = new Position("4k3/8/2p5/3r4/4P3/8/8/4K3 w - - 0 1")
     const capture = position.legalMoves().find((move) => moveUci(move) === "e4d5")
@@ -57,6 +94,23 @@ describe("KC0 V4.1 search", () => {
     expect(stalemate.move).toBeNull()
     expect(stalemate.score).toBe(0)
     expect(stalemate.nodes).toBe(0)
+  })
+
+  it("prioritizes checkmate over a fifty-move draw at root and inside search", () => {
+    const checkmate = new Position("7k/6Q1/5K2/8/8/8/8/8 b - - 100 1")
+    expect(checkmate.result()).toBe("1-0")
+
+    const root = new SearchEngine().search(checkmate, 3)
+    expect(root.move).toBeNull()
+    expect(root.score).toBe(-SearchEngine.MATE)
+
+    const engine = new SearchEngine()
+    const internals = engine as unknown as {
+      negamax: (pos: Position, depth: number, alpha: number, beta: number, ply: number) => [number, Move[]]
+      quiescence: (pos: Position, alpha: number, beta: number, ply: number) => number
+    }
+    expect(internals.negamax(checkmate, 0, -SearchEngine.INF, SearchEngine.INF, 4)[0]).toBe(-SearchEngine.MATE + 4)
+    expect(internals.quiescence(checkmate, -SearchEngine.INF, SearchEngine.INF, 4)).toBe(-SearchEngine.MATE + 4)
   })
 
   it("reports completed depth and measured search diagnostics", () => {
