@@ -144,7 +144,7 @@ export function Arena({ stockfishReady, mittensReady, onLoadMittens, networkName
     <section className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/80 p-4" aria-labelledby="arena-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-primary">KC0 V3 / arena</p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-primary">KC0 V4.1 / arena</p>
           <h2 id="arena-title" className="mt-1 text-base font-semibold">Verified match arena</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Real worker searches only. Moves are validated before being applied; partial or illegal games are retained but excluded from verified results.</p>
         </div>
@@ -155,8 +155,8 @@ export function Arena({ stockfishReady, mittensReady, onLoadMittens, networkName
         <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">Match format
           <select className="h-10 rounded-md border border-input bg-background px-2 text-sm text-foreground" value={mode} onChange={(event) => setMode(event.target.value as ArenaMatchMode)} disabled={running}>
             <optgroup label="Kao (KC0) vs engine">
-              <option value="kc0-stockfish">Kao (KC0 V3) vs Stockfish 19 · WASM</option>
-              <option value="kc0-mittens">Kao (KC0 V3) vs Mittens 0.8 · browser WASM</option>
+              <option value="kc0-stockfish">Kao (KC0 V4.1) vs Stockfish 19 · WASM</option>
+              <option value="kc0-mittens">Kao (KC0 V4.1) vs Mittens 0.8 · browser WASM</option>
               <option value="kc0-lc0" disabled>Kao vs Lc0 · browser build unavailable</option>
               <option value="kc0-berserk" disabled>Kao vs Berserk · integration pending</option>
               <option value="kc0-ethereal" disabled>Kao vs Ethereal · integration pending</option>
@@ -167,7 +167,7 @@ export function Arena({ stockfishReady, mittensReady, onLoadMittens, networkName
             <optgroup label="Other tests">
               <option value="stockfish-stockfish">Stockfish 19 vs Stockfish 19</option>
               <option value="mittens-mittens">Mittens 0.8 vs Mittens 0.8</option>
-              <option value="kc0-kc0">Kao (KC0 V3) vs Kao (KC0 V3)</option>
+              <option value="kc0-kc0">Kao (KC0 V4.1) vs Kao (KC0 V4.1)</option>
             </optgroup>
           </select>
           <p className="text-xs leading-relaxed text-muted-foreground">Stockfish requires a compatible network; Mittens runs from its embedded browser WASM bundle. Other listed engines remain disabled until a verified runtime is available.</p>

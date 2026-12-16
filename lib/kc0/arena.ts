@@ -30,7 +30,7 @@ export function challengeProgress(records: MatchRecord[]) {
 function arenaEngineName(engine: ArenaSideEngine, depth: number) {
   if (engine === "stockfish") return "Stockfish 19 WASM"
   if (engine === "mittens") return "Mittens 0.8 WASM"
-  return `KC0 V3 · depth ${depth}`
+  return `KC0 V4.1 · depth ${depth}`
 }
 
 const OPENINGS = [
@@ -135,7 +135,7 @@ export async function runArena(options: ArenaRunOptions, search: ArenaSearch): P
       result,
       whiteEngine,
       blackEngine,
-      engineVersion: "KC0 V3 browser search · configured depth and per-move deadline",
+      engineVersion: "KC0 V4.1 browser search · configured depth and per-move deadline",
       stockfishVersion: engines.w === "stockfish" || engines.b === "stockfish" ? "Stockfish 19 · source edb0d9db · WASM build f62acc0" : undefined,
       mittensVersion: engines.w === "mittens" || engines.b === "mittens" ? "Mittens 0.8.0 · browser WASM" : undefined,
       networkName: engines.w === "stockfish" || engines.b === "stockfish" ? options.networkName : undefined,

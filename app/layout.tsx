@@ -7,8 +7,8 @@ const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'KC0 V3 — Chess Learning & Arena',
-  description: 'KC0 V3 provides browser-local game review, Stockfish 19 arena matches, challenge tracking, model checkpoints, and verifiable chess analysis.',
+  title: 'KC0 V4.1 — Chess Search Lab & Arena',
+  description: 'KC0 V4.1 provides verified browser-local chess search, Stockfish and Mittens analysis, tactical diagnostics, game review, and arena testing.',
   generator: 'v0.app',
   icons: {
     icon: '/kc0-logo.jpg',

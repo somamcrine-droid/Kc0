@@ -10,7 +10,7 @@ export const ENGINE_PROFILES: Record<EngineProfile, { label: string; defaultDept
   maximum: { label: "KC0 Maximum", defaultDepth: 6, maxDepth: 8, defaultTimeSec: 8, maxTimeMs: 20000, mctsSimulationsPerDepth: 240, defaultEvaluationMode: "hybrid" },
 }
 
-export const KC0_ENGINE_VERSION = "2.0.0"
+export const KC0_ENGINE_VERSION = "4.1.0"
 export const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 export const PIECE_VALUES: Record<string, number> = { p: 100, n: 320, b: 335, r: 500, q: 900, k: 0 }
 export const FILES = "abcdefgh"
@@ -35,12 +35,88 @@ export interface Move {
   enPassant: boolean
   castle: boolean
 }
-const mk = (frm: number, to: number, promotion = "", enPassant = false, castle = false): Move => ({
-  frm, to, promotion, enPassant, castle,
-})
+const mk = (frm: number, to: number, promotion = "", enPassant = false, castle = false): Move => ({ frm, to, promotion, enPassant, castle })
 export const sameMove = (a: Move | null | undefined, b: Move | null | undefined) =>
   !!a && !!b && a.frm === b.frm && a.to === b.to && a.promotion === b.promotion
 export const moveUci = (m: Move) => squareName(m.frm) + squareName(m.to) + m.promotion
+
+function leastValuableAttacker(board: string[], target: number, side: string): { square: number; piece: string } | null {
+  let best: { square: number; piece: string } | null = null
+  let bestValue = Number.POSITIVE_INFINITY
+  const consider = (square: number) => {
+    const piece = board[square]
+    if (!piece || (side === "w") !== isUpper(piece) || piece.toLowerCase() === "k") return
+    const value = PIECE_VALUES[piece.toLowerCase()]
+    if (value < bestValue) {
+      best = { square, piece }
+      bestValue = value
+    }
+  }
+
+  const pawnOffsets = side === "w" ? [15, 17] : [-15, -17]
+  for (const offset of pawnOffsets) {
+    const square = target + offset
+    if (validSq(square) && board[square]?.toLowerCase() === "p") consider(square)
+  }
+  for (const offset of KNIGHT_STEPS) {
+    const square = target + offset
+    if (validSq(square) && board[square]?.toLowerCase() === "n") consider(square)
+  }
+  for (const direction of BISHOP_DIRS) {
+    for (let square = target + direction; validSq(square); square += direction) {
+      const piece = board[square]
+      if (!piece) continue
+      if (piece.toLowerCase() === "b" || piece.toLowerCase() === "q") consider(square)
+      break
+    }
+  }
+  for (const direction of ROOK_DIRS) {
+    for (let square = target + direction; validSq(square); square += direction) {
+      const piece = board[square]
+      if (!piece) continue
+      if (piece.toLowerCase() === "r" || piece.toLowerCase() === "q") consider(square)
+      break
+    }
+  }
+  return best
+}
+
+export function staticExchangeScore(pos: Position, move: Move): number {
+  const movingPiece = pos.board[move.frm]
+  if (!movingPiece) return 0
+  const capturedSquare = move.enPassant ? move.to + (pos.side === "w" ? 16 : -16) : move.to
+  const capturedPiece = pos.board[capturedSquare]
+  const promotionGain = move.promotion ? PIECE_VALUES[move.promotion] - PIECE_VALUES.p : 0
+  if (!capturedPiece && !promotionGain) return 0
+
+  const board = pos.board.slice()
+  board[move.frm] = ""
+  board[capturedSquare] = ""
+  let occupant = move.promotion
+    ? (pos.side === "w" ? move.promotion.toUpperCase() : move.promotion.toLowerCase())
+    : movingPiece
+  board[move.to] = occupant
+
+  const gains = [((capturedPiece && PIECE_VALUES[capturedPiece.toLowerCase()]) || 0) + promotionGain]
+  let side = pos.side === "w" ? "b" : "w"
+  let depth = 0
+  while (depth < 30) {
+    const attacker = leastValuableAttacker(board, move.to, side)
+    if (!attacker) break
+    depth++
+    const promotes = attacker.piece.toLowerCase() === "p" && ((side === "w" && move.to >> 4 === 0) || (side === "b" && move.to >> 4 === 7))
+    gains[depth] = PIECE_VALUES[occupant.toLowerCase()] + (promotes ? PIECE_VALUES.q - PIECE_VALUES.p : 0) - gains[depth - 1]
+    board[attacker.square] = ""
+    occupant = promotes ? (side === "w" ? "Q" : "q") : attacker.piece
+    board[move.to] = occupant
+    side = side === "w" ? "b" : "w"
+  }
+  while (depth > 0) {
+    gains[depth - 1] = -Math.max(-gains[depth - 1], gains[depth])
+    depth--
+  }
+  return gains[0]
+}
 
 const SQ = {
   e1: parseSquare("e1"), f1: parseSquare("f1"), g1: parseSquare("g1"), h1: parseSquare("h1"),
@@ -201,9 +277,9 @@ export class Position {
         const startRank = color === "w" ? 6 : 1
         const promoRank = color === "w" ? 0 : 7
         const one = frm + step
-        if (!capturesOnly && validSq(one) && !b[one]) {
+        if (validSq(one) && !b[one]) {
           if (one >> 4 === promoRank) for (const pr of "qrbn") out.push(mk(frm, one, pr))
-          else {
+          else if (!capturesOnly) {
             out.push(mk(frm, one))
             const two = one + step
             if (frm >> 4 === startRank && !b[two]) out.push(mk(frm, two))
@@ -403,18 +479,39 @@ function zobrist(pos: Position): number {
 
 export class TimeoutSignal extends Error {}
 
-export type InfoCallback = (depth: number, score: number, nodes: number, line: Move[]) => void
-export interface SearchResult { move: Move | null; score: number; line: Move[]; nodes: number }
+export interface SearchStats {
+  depth: number
+  seldepth: number
+  nodes: number
+  ms: number
+  nps: number
+  hashEntries: number
+  ttHits: number
+  ttCutoffs: number
+  aspirationResearches: number
+  lmrReductions: number
+  seePrunes: number
+}
+export type InfoCallback = (depth: number, score: number, nodes: number, line: Move[], stats: SearchStats) => void
+export interface SearchResult { move: Move | null; score: number; line: Move[]; nodes: number; stats?: SearchStats }
 
 export class SearchEngine {
   static MATE = 30000
   static INF = 32000
   tt = new Map<number, [number, number, number, Move | null]>()
   nodes = 0
+  seldepth = 0
+  ttHits = 0
+  ttCutoffs = 0
+  aspirationResearches = 0
+  lmrReductions = 0
+  seePrunes = 0
   deadline: number | null = null
   stopped = false
   killers = new Map<number, (Move | null)[]>()
   history = new Map<number, number>()
+  continuationHistory = new Map<number, number>()
+  previousMoves: (Move | null)[] = new Array(130).fill(null)
   evaluationMode: EvaluationMode = "classical"
   nnueModel: NnueModel | null = null
 
@@ -517,19 +614,54 @@ export class SearchEngine {
     return this.stopped || (this.deadline !== null && performance.now() >= this.deadline)
   }
 
+  private hkey(side: string, m: Move) { return (side === "w" ? 0 : 16384) + m.frm * 128 + m.to }
+
+  private continuationKey(side: string, move: Move, previous: Move) {
+    const previousSide = side === "w" ? "b" : "w"
+    return this.hkey(side, move) * 32768 + this.hkey(previousSide, previous)
+  }
+
+  private updateHistory(table: Map<number, number>, key: number, bonus: number) {
+    const limit = 16_384
+    const existed = table.has(key)
+    const boundedBonus = Math.max(-limit, Math.min(limit, bonus))
+    const current = table.get(key) ?? 0
+    const next = current + boundedBonus - Math.trunc(current * Math.abs(boundedBonus) / limit)
+    table.set(key, Math.max(-limit, Math.min(limit, next)))
+    if (table.size >= 100_000 && !existed) {
+      let removed = 0
+      for (const oldKey of table.keys()) {
+        if (oldKey === key) continue
+        table.delete(oldKey)
+        if (++removed >= 10_000) break
+      }
+    }
+  }
+
+  private updateMoveHistory(side: string, move: Move, previous: Move | null, bonus: number) {
+    this.updateHistory(this.history, this.hkey(side, move), bonus)
+    if (previous) this.updateHistory(this.continuationHistory, this.continuationKey(side, move, previous), bonus)
+  }
+
   private moveScore(pos: Position, m: Move, tt: Move | null, ply: number): number {
     if (sameMove(m, tt)) return 3_000_000
     let target = pos.board[m.to]
     const attacker = pos.board[m.frm]
     if (m.enPassant) target = pos.side === "w" ? "p" : "P"
-    if (target) return 2_000_000 + PIECE_VALUES[target.toLowerCase()] * 16 - PIECE_VALUES[attacker.toLowerCase()]
+    if (target) {
+      const exchange = staticExchangeScore(pos, m)
+      const mvvLva = PIECE_VALUES[target.toLowerCase()] * 16 - PIECE_VALUES[attacker.toLowerCase()]
+      return (exchange >= 0 ? 2_100_000 : 850_000) + exchange * 8 + mvvLva
+    }
     if (m.promotion) return 1_800_000 + PIECE_VALUES[m.promotion] * 10
     const k = this.killers.get(ply) ?? [null, null]
     if (sameMove(m, k[0])) return 1_000_000
     if (sameMove(m, k[1])) return 999_000
-    return this.history.get(this.hkey(pos.side, m)) ?? 0
+    const previous = this.previousMoves[ply]
+    const history = this.history.get(this.hkey(pos.side, m)) ?? 0
+    const continuation = previous ? this.continuationHistory.get(this.continuationKey(pos.side, m, previous)) ?? 0 : 0
+    return history + continuation
   }
-  private hkey(side: string, m: Move) { return (side === "w" ? 0 : 16384) + m.frm * 128 + m.to }
 
   private ordered(pos: Position, moves: Move[], tt: Move | null, ply: number) {
     return moves
@@ -540,6 +672,7 @@ export class SearchEngine {
 
   private quiescence(pos: Position, alpha: number, beta: number, ply: number): number {
     this.nodes++
+    this.seldepth = Math.max(this.seldepth, ply)
     if ((this.nodes & 255) === 0 && this.timeUp()) throw new TimeoutSignal()
     const inCheck = pos.inCheck()
     let moves: Move[]
@@ -555,9 +688,18 @@ export class SearchEngine {
       moves = pos.legalMoves(true)
     }
     for (const m of this.ordered(pos, moves, null, ply)) {
+      const isCapture = !!pos.board[m.to] || m.enPassant
+      const exchange = isCapture && !m.promotion ? staticExchangeScore(pos, m) : 0
       pos.push(m)
       let score: number
-      try { score = -this.quiescence(pos, -beta, -alpha, ply + 1) } finally { pos.pop() }
+      try {
+        const givesCheck = pos.inCheck()
+        if (!inCheck && isCapture && !m.promotion && !givesCheck && exchange < 0) {
+          this.seePrunes++
+          continue
+        }
+        score = -this.quiescence(pos, -beta, -alpha, ply + 1)
+      } finally { pos.pop() }
       if (score >= beta) return beta
       if (score > alpha) alpha = score
     }
@@ -584,8 +726,26 @@ export class SearchEngine {
     return false
   }
 
+  private statsAtDepth(depth: number, startedAt: number): SearchStats {
+    const ms = Math.max(0, performance.now() - startedAt)
+    return {
+      depth,
+      seldepth: this.seldepth,
+      nodes: this.nodes,
+      ms,
+      nps: ms > 0 ? Math.round(this.nodes * 1000 / ms) : 0,
+      hashEntries: this.tt.size,
+      ttHits: this.ttHits,
+      ttCutoffs: this.ttCutoffs,
+      aspirationResearches: this.aspirationResearches,
+      lmrReductions: this.lmrReductions,
+      seePrunes: this.seePrunes,
+    }
+  }
+
   private negamax(pos: Position, depth: number, alpha: number, beta: number, ply: number, allowNullMove = true): [number, Move[]] {
     this.nodes++
+    this.seldepth = Math.max(this.seldepth, ply)
     if ((this.nodes & 255) === 0 && this.timeUp()) throw new TimeoutSignal()
     if (pos.halfmove >= 100 || pos.insufficientMaterial()) return [0, []]
     const ph = pos.positionHistory
@@ -598,12 +758,13 @@ export class SearchEngine {
     const key = zobrist(pos)
     const entry = this.tt.get(key)
     const ttMove = entry ? entry[3] : null
+    if (entry) this.ttHits++
     if (entry && entry[1] >= depth && ply > 0) {
       const s = this.fromTT(entry[0], ply)
       const flag = entry[2]
-      if (flag === 0) return [s, ttMove ? [ttMove] : []]
-      if (flag === 1 && s <= alpha) return [s, []]
-      if (flag === 2 && s >= beta) return [s, []]
+      if (flag === 0) { this.ttCutoffs++; return [s, ttMove ? [ttMove] : []] }
+      if (flag === 1 && s <= alpha) { this.ttCutoffs++; return [s, []] }
+      if (flag === 2 && s >= beta) { this.ttCutoffs++; return [s, []] }
     }
     if (allowNullMove && !inCheck && depth >= 3 && ply > 0 &&
       beta < SearchEngine.MATE - 1000 && beta > -SearchEngine.MATE + 1000 && this.hasNullMoveMaterial(pos)) {
@@ -626,10 +787,12 @@ export class SearchEngine {
     let bestMove: Move | null = null
     let bestLine: Move[] = []
     let bestScore = -SearchEngine.INF
+    const searchedQuiets: Move[] = []
     for (let i = 0; i < moves.length; i++) {
       const move = moves[i]
       const capture = !!pos.board[move.to] || move.enPassant
       pos.push(move)
+      this.previousMoves[ply + 1] = move
       let score: number
       let childLine: Move[]
       const quiet = !capture && !move.promotion
@@ -641,6 +804,7 @@ export class SearchEngine {
         } else {
           let reduction = 0
           if (depth >= 3 && i >= 3 && quiet && !inCheck && !givesCheck) reduction = depth >= 6 && i >= 8 ? 2 : 1
+          if (reduction > 0) this.lmrReductions++
           let r = this.negamax(pos, Math.max(0, depth - 1 - reduction), -alpha - 1, -alpha, ply + 1)
           score = -r[0]; childLine = r[1]
           if (score > alpha && (reduction || score < beta)) {
@@ -648,7 +812,10 @@ export class SearchEngine {
             score = -r[0]; childLine = r[1]
           }
         }
-      } finally { pos.pop() }
+      } finally {
+        this.previousMoves[ply + 1] = null
+        pos.pop()
+      }
       if (score > bestScore) { bestScore = score; bestMove = move; bestLine = [move, ...childLine] }
       if (score > alpha) alpha = score
       if (alpha >= beta) {
@@ -656,31 +823,53 @@ export class SearchEngine {
           const k = this.killers.get(ply) ?? [null, null]
           if (!sameMove(k[0], move)) { k[1] = k[0]; k[0] = move }
           this.killers.set(ply, k)
-          const hk = this.hkey(pos.side, move)
-          this.history.set(hk, Math.min(200_000, (this.history.get(hk) ?? 0) + depth * depth * 2))
+          const bonus = Math.min(16_384, depth * depth * 24 + 32)
+          this.updateMoveHistory(pos.side, move, this.previousMoves[ply], bonus)
+          for (const failed of searchedQuiets) {
+            this.updateMoveHistory(pos.side, failed, this.previousMoves[ply], -Math.trunc(bonus / 2))
+          }
         }
         break
       }
+      if (quiet) searchedQuiets.push(move)
     }
     const flag = bestScore <= origAlpha ? 1 : bestScore >= beta ? 2 : 0
-    if (this.tt.size > 500_000) this.tt.clear()
-    this.tt.set(key, [this.toTT(bestScore, ply), depth, flag, bestMove])
+    const previousEntry = this.tt.get(key)
+    if (!previousEntry || depth >= previousEntry[1] - 2 || flag === 0 && depth >= previousEntry[1]) {
+      if (!previousEntry && this.tt.size >= 500_000) {
+        let removed = 0
+        for (const oldKey of this.tt.keys()) {
+          this.tt.delete(oldKey)
+          if (++removed >= 50_000) break
+        }
+      }
+      this.tt.set(key, [this.toTT(bestScore, ply), depth, flag, bestMove])
+    }
     return [bestScore, bestLine]
   }
 
   search(pos: Position, depth = 4, timeLimitMs: number | null = null, info?: InfoCallback): SearchResult {
+    const startedAt = performance.now()
     this.nodes = 0
+    this.seldepth = 0
+    this.ttHits = 0
+    this.ttCutoffs = 0
+    this.aspirationResearches = 0
+    this.lmrReductions = 0
+    this.seePrunes = 0
+    this.previousMoves.fill(null)
     this.stopped = false
-    this.deadline = timeLimitMs ? performance.now() + timeLimitMs : null
+    this.deadline = timeLimitMs ? startedAt + timeLimitMs : null
     if (pos.isDraw()) {
       this.deadline = null
-      return { move: null, score: 0, line: [], nodes: 0 }
+      return { move: null, score: 0, line: [], nodes: 0, stats: this.statsAtDepth(0, startedAt) }
     }
     let best: Move | null = pos.legalMoves()[0] ?? null
     let bestScore = this.evaluate(pos)
     let bestLine: Move[] = best ? [best] : []
+    let completedDepth = 0
     const INF = SearchEngine.INF
-    for (let d = 1; d <= Math.max(1, depth); d++) {
+    for (let d = 1; d <= Math.max(1, Math.floor(depth)); d++) {
       let window = d >= 3 ? 35 : INF
       let alpha = bestLine.length ? Math.max(-INF, bestScore - window) : -INF
       let beta = bestLine.length ? Math.min(INF, bestScore + window) : INF
@@ -692,21 +881,22 @@ export class SearchEngine {
         } catch (e) {
           if (e instanceof TimeoutSignal) {
             this.deadline = null
-            return { move: best, score: bestScore, line: bestLine, nodes: this.nodes }
+            return { move: best, score: bestScore, line: bestLine, nodes: this.nodes, stats: this.statsAtDepth(completedDepth, startedAt) }
           }
           throw e
         }
-        if (score <= alpha && alpha > -INF) { window *= 2; alpha = Math.max(-INF, score - window); continue }
-        if (score >= beta && beta < INF) { window *= 2; beta = Math.min(INF, score + window); continue }
+        if (score <= alpha && alpha > -INF) { this.aspirationResearches++; window *= 2; alpha = Math.max(-INF, score - window); continue }
+        if (score >= beta && beta < INF) { this.aspirationResearches++; window *= 2; beta = Math.min(INF, score + window); continue }
         break
       }
       if (line.length) { best = line[0]; bestScore = score; bestLine = line }
-      info?.(d, score, this.nodes, bestLine)
+      completedDepth = d
+      info?.(d, score, this.nodes, bestLine, this.statsAtDepth(completedDepth, startedAt))
       if (Math.abs(bestScore) > SearchEngine.MATE - 100) break
       if (this.timeUp()) break
     }
     this.deadline = null
-    return { move: best, score: bestScore, line: bestLine, nodes: this.nodes }
+    return { move: best, score: bestScore, line: bestLine, nodes: this.nodes, stats: this.statsAtDepth(completedDepth, startedAt) }
   }
 }
 

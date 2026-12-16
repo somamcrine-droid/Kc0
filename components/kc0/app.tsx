@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Board } from "@/components/kc0/board"
 import { KC0Mark, KC0Wordmark } from "@/components/kc0/brand"
 import {
-  START_FEN, KC0_ENGINE_VERSION, ENGINE_PROFILES, Position, SearchEngine, exportPgn, moveUci, openingName, parsePgn, sameMove, sanForMove, squareName, type EngineProfile, type Move,
+  START_FEN, KC0_ENGINE_VERSION, ENGINE_PROFILES, Position, SearchEngine, exportPgn, moveUci, openingName, parsePgn, sameMove, sanForMove, squareName, type EngineProfile, type Move, type SearchStats,
 } from "@/lib/kc0/engine"
 import type { WorkerRequest, WorkerResponse } from "@/lib/kc0/worker"
 import { NeuralLab } from "@/components/kc0/neural-lab"
@@ -59,7 +59,7 @@ export function KC0App() {
   const [depth, setDepth] = useState(4)
   const [timeSec, setTimeSec] = useState(3)
   const [busy, setBusy] = useState<null | "move" | "analyze">(null)
-  const [info, setInfo] = useState<{ depth: number; score: number; nodes: number; line: string; ms?: number; nps?: number; seldepth?: number; iterationSwing?: number | null } | null>(null)
+  const [info, setInfo] = useState<{ depth: number; score: number; nodes: number; line: string; ms?: number; nps?: number; seldepth?: number; iterationSwing?: number | null; stats?: SearchStats } | null>(null)
   const [candidateResults, setCandidateResults] = useState<{ move: Move; score: number; line: string; nodes: number }[]>([])
   const [hint, setHint] = useState<Move | null>(null)
   const [fenText, setFenText] = useState(START_FEN)
@@ -270,7 +270,7 @@ export function KC0App() {
     const key = `${startFen}|${result}|${moves.map(moveUci).join(" ")}`
     if (savedResultKey.current === key) return
     savedResultKey.current = key
-    const engineLabel = engineBackend === "stockfish" ? `Stockfish 19 · ${stockfishNetworkName ?? "loaded network"}` : engineBackend === "mittens" ? "Mittens 0.8 · browser WASM" : `KC0 V3 · core ${KC0_ENGINE_VERSION}`
+    const engineLabel = engineBackend === "stockfish" ? `Stockfish 19 · ${stockfishNetworkName ?? "loaded network"}` : engineBackend === "mittens" ? "Mittens 0.8 · browser WASM" : `KC0 V4.1 · core ${KC0_ENGINE_VERSION}`
     const players = mode === "self" ? { white: engineLabel, black: engineLabel } : mode === "two" ? { white: "White", black: "Black" } : mode === "white" ? { white: "Player", black: engineLabel } : { white: engineLabel, black: "Player" }
     const reviewPosition = new Position(startFen)
     const reviewPlies: number[] = []
@@ -372,8 +372,10 @@ export function KC0App() {
       }
       setBusy(purpose)
       setHint(null)
+      setInfo(null)
       const side = pos.side
       const toWhite = (s: number) => (side === "w" ? s : -s)
+      let completedDepth = 0
       const req: Req = engineBackend === "stockfish"
         ? { type: "stockfish-search", fen: pos.fen(), depth: searchDepth, timeMs: purpose === "move" ? moveTimeMs : searchTimeMs }
         : engineBackend === "mittens"
@@ -385,10 +387,11 @@ export function KC0App() {
       let iterationSwing: number | null = null
       const res = await request(req, (r) => {
         if (r.type === "info") {
+          completedDepth = r.depth
           const whiteScore = toWhite(r.score)
           iterationSwing = previousIterationScore === null ? null : Math.abs(whiteScore - previousIterationScore)
           previousIterationScore = whiteScore
-          setInfo({ depth: r.depth, score: whiteScore, nodes: r.nodes, line: lineToSan(r.line), nps: r.nps, seldepth: r.seldepth, iterationSwing })
+          setInfo({ depth: r.depth, score: whiteScore, nodes: r.nodes, line: lineToSan(r.line), nps: r.nps, seldepth: r.seldepth, iterationSwing, stats: r.stats })
         }
       })
       setBusy(null)
@@ -397,14 +400,15 @@ export function KC0App() {
         return
       }
       setInfo({
-        depth: engineBackend !== "kc0" ? (info?.depth ?? depth) : algo === "mcts" ? 0 : depth,
+        depth: engineBackend === "kc0" ? (algo === "mcts" ? 0 : res.stats?.depth ?? 0) : completedDepth,
         score: toWhite(res.score),
         nodes: res.nodes,
         line: lineToSan(res.line),
         ms: res.ms,
-        nps: res.nps,
-        seldepth: res.seldepth,
+        nps: res.nps ?? res.stats?.nps,
+        seldepth: res.seldepth ?? res.stats?.seldepth,
         iterationSwing,
+        stats: res.stats,
       })
       if (!res.move) return
       if (purpose === "analyze") setHint(res.move)
@@ -710,7 +714,7 @@ export function KC0App() {
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-5">
         <KC0Wordmark />
         <div className="flex items-center gap-3">
-          <span className="hidden rounded-full border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground sm:inline-flex">KC0 V3 <span className="mx-2 text-primary">/</span> core {KC0_ENGINE_VERSION}</span>
+          <span className="hidden rounded-full border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground sm:inline-flex">KC0 V4.1 <span className="mx-2 text-primary">/</span> core {KC0_ENGINE_VERSION}</span>
           <Button variant="outline" className="h-11 border-border bg-card px-3" onClick={toggleTheme} aria-label={`Switch theme from ${uiTheme} to ${uiTheme === "minimal-white" ? "obsidian" : "minimal white"}`}>
             <span className="mr-2 text-primary" aria-hidden="true">◑</span>{uiTheme === "minimal-white" ? "Minimal" : "Palette"}
           </Button>
@@ -723,10 +727,11 @@ export function KC0App() {
             <span className={`size-2 rounded-full ${busy ? "animate-pulse bg-primary" : "bg-primary/70"}`} />
             <div><h1 className="text-sm font-semibold tracking-tight">{engineStatusTitle}</h1><p className="mt-1 text-xs text-muted-foreground">{engineStatusDetail}</p></div>
           </div>
-          <div className="flex items-center gap-4 font-mono text-xs text-muted-foreground">
-            <span>DEPTH <b className="ml-1 text-foreground">{info?.depth ?? searchDepth}</b></span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
+            <span>DEPTH <b className="ml-1 text-foreground">{info?.depth ?? "—"}</b></span>
             <span>SEL <b className="ml-1 text-foreground">{info?.seldepth ?? "—"}</b></span>
             <span>NPS <b className="ml-1 text-foreground">{info?.nps?.toLocaleString() ?? (info?.ms ? Math.round(info.nodes * 1000 / info.ms).toLocaleString() : "—")}</b></span>
+            <span>TT <b className="ml-1 text-foreground">{info?.stats ? `${info.stats.ttHits.toLocaleString()}/${info.stats.hashEntries.toLocaleString()}` : "—"}</b></span>
           </div>
         </div>
         <div className="flex items-stretch gap-2">
@@ -972,6 +977,13 @@ export function KC0App() {
               {info.depth > 0 && (<><dt className="text-muted-foreground">Depth</dt><dd>{info.depth}</dd></>)}
               <dt className="text-muted-foreground">Nodes</dt><dd>{info.nodes.toLocaleString()}</dd>
               {info.ms !== undefined && (<><dt className="text-muted-foreground">Time</dt><dd>{(info.ms / 1000).toFixed(2)}s</dd></>)}
+              {info.stats && (<>
+                <dt className="text-muted-foreground">TT hits / entries</dt><dd>{info.stats.ttHits.toLocaleString()} / {info.stats.hashEntries.toLocaleString()}</dd>
+                <dt className="text-muted-foreground">TT cutoffs</dt><dd>{info.stats.ttCutoffs.toLocaleString()}</dd>
+                <dt className="text-muted-foreground">Aspiration retries</dt><dd>{info.stats.aspirationResearches.toLocaleString()}</dd>
+                <dt className="text-muted-foreground">LMR reductions</dt><dd>{info.stats.lmrReductions.toLocaleString()}</dd>
+                <dt className="text-muted-foreground">SEE prunes</dt><dd>{info.stats.seePrunes.toLocaleString()}</dd>
+              </>)}
               <dt className="text-muted-foreground">PV</dt><dd className="break-words font-mono text-xs">{info.line || "—"}</dd>
               {info.depth > 1 && info.iterationSwing !== null && info.iterationSwing !== undefined && (<><dt className="text-muted-foreground">Last-depth change</dt><dd>{info.iterationSwing} cp</dd></>)}
             </dl>
@@ -1038,7 +1050,7 @@ export function KC0App() {
           </div>
           {report && <pre className="overflow-x-auto whitespace-pre rounded-md bg-muted p-2 font-mono text-xs">{report}</pre>}
         </div>
-        <NeuralLab fen={pos.fen()} onModelChange={setNnueModel} onStockfishNetworkChange={loadStockfishNetwork} stockfishStatus={stockfishStatus} stockfishNetworkName={stockfishNetworkName} stockfishMetadata={stockfishMetadata} onTests={() => void runTests()} onBenchmark={() => void runBenchmark()} report={report} />
+        <NeuralLab fen={pos.fen()} onModelChange={setNnueModel} onStockfishNetworkChange={loadStockfishNetwork} stockfishStatus={stockfishStatus} stockfishNetworkName={stockfishNetworkName} stockfishMetadata={stockfishMetadata} onTests={() => void runTests()} onBenchmark={() => void runBenchmark()} report={report} searchStats={engineBackend === "kc0" && algo === "alphabeta" ? info?.stats ?? null : null} searchPv={engineBackend === "kc0" && algo === "alphabeta" ? info?.line ?? "" : ""} />
         <p className="text-xs leading-relaxed text-muted-foreground">
           KC0&apos;s educational engine remains separate from the optional Stockfish 19 WASM backend.
           Last UCI move: {lastMove ? moveUci(lastMove) : "—"}.

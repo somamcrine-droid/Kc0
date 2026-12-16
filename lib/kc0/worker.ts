@@ -1,4 +1,4 @@
-import { MCTSEngine, Position, SearchEngine, perft, runSelfTests, START_FEN, type Move } from "./engine"
+import { MCTSEngine, Position, SearchEngine, perft, runSelfTests, START_FEN, type Move, type SearchStats } from "./engine"
 import { parseUciIdentity, parseUciInfo, parseUciMove, parseUciOption, parseUciPv, stockfishResourceCommands, type UciOption } from "./uci"
 
 export type WorkerRequest =
@@ -12,8 +12,8 @@ export type WorkerRequest =
   | { id: number; type: "benchmark"; depth: number }
 
 export type WorkerResponse =
-  | { id: number; type: "info"; depth: number; score: number; nodes: number; line: Move[]; seldepth?: number; nps?: number }
-  | { id: number; type: "done"; move: Move | null; score: number; line: Move[]; nodes: number; ms: number; seldepth?: number; nps?: number }
+  | { id: number; type: "info"; depth: number; score: number; nodes: number; line: Move[]; seldepth?: number; nps?: number; stats?: SearchStats }
+  | { id: number; type: "done"; move: Move | null; score: number; line: Move[]; nodes: number; ms: number; seldepth?: number; nps?: number; stats?: SearchStats }
   | { id: number; type: "stockfish-status"; status: "loading" | "ready" | "error"; message?: string }
   | { id: number; type: "mittens-status"; status: "loading" | "ready" | "error"; message?: string }
   | { id: number; type: "stockfish-metadata"; engineName: string | null; author: string | null; options: UciOption[]; resourceSettings: string[] }
@@ -217,10 +217,10 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       engine.evaluationMode = request.evalMode ?? "classical"
       engine.nnueModel = request.model ?? null
       const position = rebuild(request.fen, request.moves)
-      const result = engine.search(position, request.depth, request.timeMs, (depth, score, nodes, line) =>
-        post({ id: request.id, type: "info", depth, score, nodes, line }),
+      const result = engine.search(position, request.depth, request.timeMs, (depth, score, nodes, line, stats) =>
+        post({ id: request.id, type: "info", depth, score, nodes, line, seldepth: stats.seldepth, nps: stats.nps, stats }),
       )
-      post({ id: request.id, type: "done", move: result.move, score: result.score, line: result.line, nodes: result.nodes, ms: performance.now() - startedAt })
+      post({ id: request.id, type: "done", move: result.move, score: result.score, line: result.line, nodes: result.nodes, ms: result.stats?.ms ?? performance.now() - startedAt, seldepth: result.stats?.seldepth, nps: result.stats?.nps, stats: result.stats })
     } else if (request.type === "mcts") {
       mcts.evaluator.evaluationMode = request.evalMode ?? "classical"
       mcts.evaluator.nnueModel = request.model ?? null

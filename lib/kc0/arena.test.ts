@@ -81,7 +81,7 @@ describe("browser WASM arena routing", () => {
 
     expect(engines).toEqual(["kc0", "mittens"])
     expect(record.mode).toBe("kc0-mittens")
-    expect(record.whiteEngine).toContain("KC0 V3")
+    expect(record.whiteEngine).toContain("KC0 V4.1")
     expect(record.blackEngine).toBe("Mittens 0.8 WASM")
     expect(record.mittensVersion).toBe("Mittens 0.8.0 · browser WASM")
     expect(record.searchLog.map((entry) => entry.engine)).toEqual(["kc0"])
