@@ -7,19 +7,19 @@ const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'kaochesszero0 | Tonkao.xyz Chess Engine Lab',
+  title: 'KC0 V6.1 | Positional Chess Engine Lab',
   applicationName: 'kaochesszero0',
-  description: 'kaochesszero0 is a browser-based chess engine developed by Tonkao at Tonkao.xyz. Created in December 2026, the KC0 chess engine lab lets players explore engine search, analyze positions, review games, compare chess engines, and experiment with neural evaluation—all directly in the browser.',
-  keywords: ['kaochesszero0', 'Tonkao.xyz', 'Tonkao chess engine', 'KC0 chess engine', 'browser chess engine', 'chess analysis'],
+  description: 'KC0 V6.1 explores dynamic piece activity, pawn structure, outposts, king safety, coordination, positional evaluation, and searched candidate chess lines in the browser.',
+  keywords: ['KC0 V6.1', 'KC0 chess engine', 'positional chess evaluation', 'browser chess analysis', 'chess engine candidate lines'],
   openGraph: {
-    title: 'kaochesszero0 | Tonkao.xyz Chess Engine Lab',
+    title: 'KC0 V6.1 | Positional Chess Engine Lab',
     description: 'Explore KC0, a browser-based chess engine developed by Tonkao. Play, analyze positions, review games, and experiment with chess engine evaluation.',
     siteName: 'Tonkao.xyz',
     type: 'website',
   },
   twitter: {
     card: 'summary',
-    title: 'kaochesszero0 | Tonkao.xyz Chess Engine Lab',
+    title: 'KC0 V6.1 | Positional Chess Engine Lab',
     description: 'A browser-based chess engine developed by Tonkao. Play, analyze, and explore KC0 at Tonkao.xyz.',
   },
   generator: 'v0.app',
@@ -32,6 +32,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  maximumScale: 1,
   colorScheme: 'dark light',
   themeColor: '#111615',
 }

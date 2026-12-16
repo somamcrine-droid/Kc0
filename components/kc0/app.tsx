@@ -11,6 +11,8 @@ import {
 import type { WorkerRequest, WorkerResponse } from "@/lib/kc0/worker"
 import { NeuralLab } from "@/components/kc0/neural-lab"
 import { MistakeReview } from "@/components/kc0/mistake-review"
+import { PositionalAnalysisPanel } from "@/components/kc0/positional-analysis"
+import { analyzePosition } from "@/lib/kc0/positional"
 import { Arena } from "@/components/kc0/arena"
 import { runArena as runVerifiedArena, type ArenaMatchMode } from "@/lib/kc0/arena"
 import { buildMistakeRecord } from "@/lib/kc0/learning"
@@ -236,6 +238,7 @@ export function KC0App() {
   const legal = useMemo(() => pos.legalMoves(), [pos])
   const targets = useMemo(() => (selected === null ? [] : legal.filter((m) => m.frm === selected)), [legal, selected])
   const staticEval = useMemo(() => staticEngine.evaluateWhite(pos), [pos])
+  const positionalAnalysis = useMemo(() => analyzePosition(pos), [pos])
   const profileSettings = ENGINE_PROFILES[engineProfile]
   const searchDepth = Math.min(depth, profileSettings.maxDepth)
   const searchTimeMs = Math.min(timeSec * 1000, profileSettings.maxTimeMs)
@@ -459,9 +462,16 @@ export function KC0App() {
     setCandidateResults([])
     const results: { move: Move; score: number; line: string; nodes: number }[] = []
     const rootSide = pos.side
-    const candidateDepth = Math.min(searchDepth, 5)
-    try {
-      for (const move of legal.slice(0, 6)) {
+      const candidateDepth = Math.min(searchDepth, 5)
+      const candidateMoves = legal.map((move) => {
+        const child = pos.copy()
+        child.push(move)
+        const whiteStatic = staticEngine.evaluateWhite(child)
+        return { move, orderingScore: rootSide === "w" ? whiteStatic : -whiteStatic }
+      }).sort((a, b) => b.orderingScore - a.orderingScore).slice(0, 6).map(({ move }) => move)
+      try {
+        for (const move of candidateMoves) {
+
         const child = pos.copy()
         child.push(move)
         let whiteScore: number
@@ -734,7 +744,7 @@ export function KC0App() {
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-5">
         <KC0Wordmark />
         <div className="flex items-center gap-3">
-          <span className="hidden rounded-full border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground sm:inline-flex">KC0 V4.1 <span className="mx-2 text-primary">/</span> core {KC0_ENGINE_VERSION}</span>
+          <span className="hidden rounded-full border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground sm:inline-flex">KC0 V6.1 <span className="mx-2 text-primary">/</span> core {KC0_ENGINE_VERSION}</span>
           <Button variant="outline" className="h-11 border-border bg-card px-3" onClick={toggleTheme} aria-label={`Switch theme from ${uiTheme} to ${uiTheme === "minimal-white" ? "obsidian" : "minimal white"}`}>
             <span className="mr-2 text-primary" aria-hidden="true">◑</span>{uiTheme === "minimal-white" ? "Minimal" : "Palette"}
           </Button>
@@ -1030,12 +1040,13 @@ export function KC0App() {
           </div>
           <p className="mt-2 text-xs text-muted-foreground">Opening: {opening}</p>
         </div>
+        <PositionalAnalysisPanel analysis={positionalAnalysis} />
         <section className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3" aria-labelledby="candidate-lines-title">
-          <div><h2 id="candidate-lines-title" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Candidate variation tree</h2><p className="mt-1 text-xs text-muted-foreground">Up to six legal moves are searched individually; each node carries the engine&apos;s current best reply line and score.</p></div>
+          <div className="flex items-start justify-between gap-3"><div><h2 id="candidate-lines-title" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Candidate line comparison</h2><p className="mt-1 text-xs text-muted-foreground">Up to six promising legal moves are independently searched; scores are comparable only at the shown depth.</p></div>{candidateResults.length >= 2 && Math.abs(candidateResults[0].score - candidateResults[1].score) <= 25 && <span className="shrink-0 rounded-md bg-secondary px-2 py-1 text-[11px] text-secondary-foreground">Comparable</span>}</div>
           {candidateResults.length ? <ol role="tree" className="flex flex-col gap-2">
             {candidateResults.map((candidate, index) => <li key={moveUci(candidate.move)} role="treeitem" aria-level={1} className="rounded-md border border-border/70 bg-background/60 p-2">
               <details>
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium"><span>{index + 1}. {sanForMove(pos, candidate.move)} · {formatScore(candidate.score)} for {pos.side === "w" ? "White" : "Black"}</span><span className="font-mono text-muted-foreground">{candidate.nodes.toLocaleString()} nodes</span></summary>
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium"><span>{index + 1}. {sanForMove(pos, candidate.move)} · {formatScore(candidate.score * (pos.side === "w" ? 1 : -1))} White POV</span><span className="font-mono text-muted-foreground">{candidate.nodes.toLocaleString()} nodes</span></summary>
                 <p className="mt-2 break-words font-mono text-xs">{candidate.line}</p>
                 <Button className="mt-2 h-8" variant="outline" onClick={() => { setMoves((previous) => [...previous, candidate.move]); setHint(null) }}>Play this candidate</Button>
               </details>

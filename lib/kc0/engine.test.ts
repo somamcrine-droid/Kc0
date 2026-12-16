@@ -3,6 +3,17 @@ import { Position, SearchEngine, moveUci, runSelfTests, staticExchangeScore, typ
 import { createNnueModel } from "./nnue"
 
 describe("KC0 V4.1 search", () => {
+  it("keeps positional evaluation integrated without changing legal move validity", () => {
+    const position = new Position("4k3/8/8/3N4/2P5/8/8/4K3 w - - 0 1")
+    const engine = new SearchEngine()
+    const before = position.fen()
+    const result = engine.search(position, 2)
+
+    expect(result.move).not.toBeNull()
+    expect(position.fen()).toBe(before)
+    expect(position.legalMoves().some((move) => moveUci(move) === moveUci(result.move!))).toBe(true)
+  })
+
   it("keeps untrained NNUE weights out of move evaluation", () => {
     const position = new Position()
     const classical = new SearchEngine().evaluate(position)

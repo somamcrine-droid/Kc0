@@ -1,5 +1,6 @@
 // TypeScript port of KaoChessZero v0.2.0: 0x88 rules, alpha-beta search, MCTS, SAN/PGN.
 import { evaluateNnueWhite, type NnueModel } from "./nnue"
+import { analyzePosition } from "./positional"
 
 export type EvaluationMode = "classical" | "neural" | "hybrid"
 export type EngineProfile = "lite" | "standard" | "maximum"
@@ -603,7 +604,7 @@ export class SearchEngine {
         }
       }
     }
-    return score
+    return score + analyzePosition(pos).score
   }
 
   evaluate(pos: Position): number {
