@@ -1,0 +1,20 @@
+Stockfish WebAssembly build
+
+This directory contains the sf_19_smallnet WebAssembly runtime from
+@lichess-org/stockfish-web version 0.6.1, published under AGPL-3.0-or-later.
+The package license is included as LICENSE.
+
+Corresponding build source:
+https://github.com/lichess-org/stockfish-web/tree/f62acc0cea4da9635fcb27534c0a9cfac98862ff
+
+The packaged Stockfish 19 source is based on official Stockfish commit edb0d9db
+(tag sf_19), and includes the build project's patches. This application includes
+the matching official small network, nn-61e7af4bb97d.nnue, from the Stockfish
+19 smallnet build. Its SHA-256 is
+61e7af4bb97d51eeeb25d322916f86513b5cd3a827ce189c98c6e31946f99e5b. The network
+is also available from the official network endpoint:
+https://tests.stockfishchess.org/api/nn/nn-61e7af4bb97d.nnue
+
+The Stockfish WASM engine and network are separate from KC0's kc0-nnue JSON
+format and custom evaluator. Distribution or network use of the AGPL component
+may require providing corresponding source under the license terms.
