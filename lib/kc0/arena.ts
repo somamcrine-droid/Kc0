@@ -1,8 +1,8 @@
 import { exportPgn, moveUci, parsePgn, Position, START_FEN, type Move } from "./engine"
 import type { MatchRecord } from "./persistence"
 
-export type ArenaSideEngine = "kc0" | "stockfish"
-export type ArenaMatchMode = "kc0-stockfish" | "stockfish-stockfish" | "kc0-kc0"
+export type ArenaSideEngine = "kc0" | "stockfish" | "mittens"
+export type ArenaMatchMode = "kc0-stockfish" | "stockfish-stockfish" | "kc0-kc0" | "kc0-mittens" | "mittens-mittens"
 export type ArenaSearchResult = { move: Move | null; score: number; line: Move[]; nodes: number; ms: number; depth: number }
 export type ArenaSearch = (fen: string, engine: ArenaSideEngine, depth: number, timeMs: number) => Promise<ArenaSearchResult>
 
@@ -25,6 +25,12 @@ export function challengeProgress(records: MatchRecord[]) {
     else { streak = 0; losses++ }
   }
   return { streak, best, wins, draws, losses }
+}
+
+function arenaEngineName(engine: ArenaSideEngine, depth: number) {
+  if (engine === "stockfish") return "Stockfish 19 WASM"
+  if (engine === "mittens") return "Mittens 0.8 WASM"
+  return `KC0 V3 · depth ${depth}`
 }
 
 const OPENINGS = [
@@ -69,12 +75,16 @@ export async function runArena(options: ArenaRunOptions, search: ArenaSearch): P
     const sequenceIndex = options.challenge ? options.challengeStartIndex : gameIndex
     const openingIndex = openingSet === "open-game" ? 0 : sequenceIndex % OPENINGS.length
     const { opening, moves: openingMoves, position } = openingPosition(openingIndex, openingSet)
-    const kc0Color = options.mode === "kc0-stockfish" ? (sequenceIndex % 2 === 0 ? "w" : "b") : null
+    const kc0Color = options.mode === "kc0-stockfish" || options.mode === "kc0-mittens" ? (sequenceIndex % 2 === 0 ? "w" : "b") : null
     const engines: Record<"w" | "b", ArenaSideEngine> = options.mode === "kc0-stockfish"
       ? { w: kc0Color === "w" ? "kc0" : "stockfish", b: kc0Color === "b" ? "kc0" : "stockfish" }
-      : options.mode === "stockfish-stockfish"
-        ? { w: "stockfish", b: "stockfish" }
-        : { w: "kc0", b: "kc0" }
+      : options.mode === "kc0-mittens"
+        ? { w: kc0Color === "w" ? "kc0" : "mittens", b: kc0Color === "b" ? "kc0" : "mittens" }
+        : options.mode === "stockfish-stockfish"
+          ? { w: "stockfish", b: "stockfish" }
+          : options.mode === "mittens-mittens"
+            ? { w: "mittens", b: "mittens" }
+            : { w: "kc0", b: "kc0" }
     const fullMoves = [...openingMoves]
     const searchLog: MatchRecord["searchLog"] = []
     let errorMessage: string | undefined
@@ -91,18 +101,18 @@ export async function runArena(options: ArenaRunOptions, search: ArenaSearch): P
       try {
         const result = await search(beforeFen, engine, depth, timeMs)
         if (!result.move) {
-          if (!position.result()) errorMessage = `${engine === "stockfish" ? "Stockfish" : "KC0"} returned no move in a non-terminal position.`
+          if (!position.result()) errorMessage = `${arenaEngineName(engine, depth)} returned no move in a non-terminal position.`
           break
         }
         const move = position.legalMoves().find((candidate) => moveUci(candidate) === moveUci(result.move!))
         if (!move) {
-          errorMessage = `${engine === "stockfish" ? "Stockfish" : "KC0"} returned an illegal move; game rejected.`
+          errorMessage = `${arenaEngineName(engine, depth)} returned an illegal move; game rejected.`
           break
         }
         searchLog.push({ ply: fullMoves.length + 1, side, engine, move: moveUci(move), score: result.score, depth: result.depth, nodes: result.nodes, ms: result.ms })
         position.push(move)
         fullMoves.push(move)
-        options.onProgress(`Game ${gameIndex + 1}/${gameCount} · ply ${fullMoves.length} · ${engine === "stockfish" ? "Stockfish" : "KC0"} ${moveUci(move)}`)
+        options.onProgress(`Game ${gameIndex + 1}/${gameCount} · ply ${fullMoves.length} · ${arenaEngineName(engine, depth)} ${moveUci(move)}`)
       } catch (error) {
         errorMessage = error instanceof Error ? error.message : "Engine search failed."
         break
@@ -111,8 +121,8 @@ export async function runArena(options: ArenaRunOptions, search: ArenaSearch): P
 
     const result = (position.result() ?? "*") as MatchRecord["result"]
     const completed = result !== "*" && !errorMessage
-    const whiteEngine = engines.w === "stockfish" ? "Stockfish 19 WASM" : `KC0 V3 · depth ${depth}`
-    const blackEngine = engines.b === "stockfish" ? "Stockfish 19 WASM" : `KC0 V3 · depth ${depth}`
+    const whiteEngine = arenaEngineName(engines.w, depth)
+    const blackEngine = arenaEngineName(engines.b, depth)
     const challengeSeriesId = options.challenge ? options.challengeSeriesId : undefined
     records.push({
       id: `match-${Date.now()}-${gameIndex}-${Math.random().toString(36).slice(2, 8)}`,
@@ -127,6 +137,7 @@ export async function runArena(options: ArenaRunOptions, search: ArenaSearch): P
       blackEngine,
       engineVersion: "KC0 V3 browser search · configured depth and per-move deadline",
       stockfishVersion: engines.w === "stockfish" || engines.b === "stockfish" ? "Stockfish 19 · source edb0d9db · WASM build f62acc0" : undefined,
+      mittensVersion: engines.w === "mittens" || engines.b === "mittens" ? "Mittens 0.8.0 · browser WASM" : undefined,
       networkName: engines.w === "stockfish" || engines.b === "stockfish" ? options.networkName : undefined,
       networkFingerprint: engines.w === "stockfish" || engines.b === "stockfish" ? options.networkFingerprint : undefined,
       depth,

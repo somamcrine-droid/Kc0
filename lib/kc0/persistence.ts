@@ -73,6 +73,7 @@ export interface MatchRecord {
   blackEngine: string
   engineVersion: string
   stockfishVersion?: string
+  mittensVersion?: string
   networkName?: string
   networkFingerprint?: string
   depth: number
@@ -80,13 +81,13 @@ export interface MatchRecord {
   openingIndex: number
   openingSet: "balanced" | "open-game"
   openingName: string
-  mode: "kc0-stockfish" | "stockfish-stockfish" | "kc0-kc0"
+  mode: "kc0-stockfish" | "stockfish-stockfish" | "kc0-kc0" | "kc0-mittens" | "mittens-mittens"
   kc0Color: "w" | "b" | null
   challengeSeriesId?: string
   challengeAttempt: boolean
   completed: boolean
   verified: boolean
-  searchLog: { ply: number; side: "w" | "b"; engine: "kc0" | "stockfish"; move: string; score: number; depth: number; nodes: number; ms: number }[]
+  searchLog: { ply: number; side: "w" | "b"; engine: "kc0" | "stockfish" | "mittens"; move: string; score: number; depth: number; nodes: number; ms: number }[]
   errorMessage?: string
 }
 
