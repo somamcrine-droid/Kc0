@@ -491,6 +491,7 @@ export interface SearchStats {
   aspirationResearches: number
   lmrReductions: number
   seePrunes: number
+  nullMovePrunes: number
 }
 export type InfoCallback = (depth: number, score: number, nodes: number, line: Move[], stats: SearchStats) => void
 export interface SearchResult { move: Move | null; score: number; line: Move[]; nodes: number; stats?: SearchStats }
@@ -506,6 +507,7 @@ export class SearchEngine {
   aspirationResearches = 0
   lmrReductions = 0
   seePrunes = 0
+  nullMovePrunes = 0
   deadline: number | null = null
   stopped = false
   killers = new Map<number, (Move | null)[]>()
@@ -670,11 +672,22 @@ export class SearchEngine {
       .map((x) => x[1])
   }
 
-  private quiescence(pos: Position, alpha: number, beta: number, ply: number): number {
+  private isRepetitionDraw(pos: Position, historyStart = 0): boolean {
+    const history = pos.positionHistory
+    const current = history[history.length - 1]
+    if (!current) return false
+    let occurrences = 0
+    for (let i = Math.max(0, historyStart); i < history.length; i++) {
+      if (history[i] === current && ++occurrences >= 3) return true
+    }
+    return false
+  }
+
+  private quiescence(pos: Position, alpha: number, beta: number, ply: number, historyStart = 0): number {
     this.nodes++
     this.seldepth = Math.max(this.seldepth, ply)
-    if ((this.nodes & 255) === 0 && this.timeUp()) throw new TimeoutSignal()
-    if (pos.isDraw()) return 0
+    if (this.stopped || ((this.nodes & 255) === 0 && this.timeUp())) throw new TimeoutSignal()
+    if (pos.halfmove >= 100 || pos.insufficientMaterial() || this.isRepetitionDraw(pos, historyStart)) return 0
     const inCheck = pos.inCheck()
     let moves: Move[]
     if (inCheck) {
@@ -740,29 +753,36 @@ export class SearchEngine {
       aspirationResearches: this.aspirationResearches,
       lmrReductions: this.lmrReductions,
       seePrunes: this.seePrunes,
+      nullMovePrunes: this.nullMovePrunes,
     }
   }
 
-  private negamax(pos: Position, depth: number, alpha: number, beta: number, ply: number, allowNullMove = true): [number, Move[]] {
+  private negamax(pos: Position, depth: number, alpha: number, beta: number, ply: number, allowNullMove = true, historyStart = 0): [number, Move[]] {
     this.nodes++
     this.seldepth = Math.max(this.seldepth, ply)
-    if ((this.nodes & 255) === 0 && this.timeUp()) throw new TimeoutSignal()
-    if (pos.halfmove >= 100 || pos.insufficientMaterial()) return [0, []]
-    const ph = pos.positionHistory
-    if (ph.length >= 3 && ph.filter((s) => s === ph[ph.length - 1]).length >= 3) return [0, []]
+    if (this.stopped || ((this.nodes & 255) === 0 && this.timeUp())) throw new TimeoutSignal()
+    if (pos.halfmove >= 100 || pos.insufficientMaterial() || this.isRepetitionDraw(pos, historyStart)) return [0, []]
     const inCheck = pos.inCheck()
-    if (depth <= 0 && !inCheck) return [this.quiescence(pos, alpha, beta, ply), []]
+    if (depth <= 0 && !inCheck) return [this.quiescence(pos, alpha, beta, ply, historyStart), []]
     if (depth <= 0) depth = 1
     else if (inCheck) depth += 1
     const origAlpha = alpha
     const key = zobrist(pos)
-    const entry = this.tt.get(key)
+    const entry = allowNullMove ? this.tt.get(key) : undefined
     const ttMove = entry ? entry[3] : null
-    if (entry) this.ttHits++
-    if (entry && entry[1] >= depth && ply > 0) {
+    if (entry) {
+      this.ttHits++
+      this.tt.delete(key)
+      this.tt.set(key, entry)
+    }
+    if (allowNullMove && entry && entry[1] >= depth && ply > 0) {
       const s = this.fromTT(entry[0], ply)
       const flag = entry[2]
-      if (flag === 0) { this.ttCutoffs++; return [s, ttMove ? [ttMove] : []] }
+      if (flag === 0) {
+        this.ttCutoffs++
+        const legalMove = ttMove ? pos.legalMoves().find((move) => sameMove(move, ttMove)) : null
+        return [s, legalMove ? [legalMove] : []]
+      }
       if (flag === 1 && s <= alpha) { this.ttCutoffs++; return [s, []] }
       if (flag === 2 && s >= beta) { this.ttCutoffs++; return [s, []] }
     }
@@ -775,12 +795,15 @@ export class SearchEngine {
       let nullScore: number
       try {
         const reduction = 2 + Math.floor(depth / 4)
-        nullScore = -this.negamax(pos, depth - 1 - reduction, -beta, -beta + 1, ply + 1, false)[0]
+        nullScore = -this.negamax(pos, depth - 1 - reduction, -beta, -beta + 1, ply + 1, false, pos.positionHistory.length)[0]
       } finally {
         pos.side = previousSide
         pos.ep = previousEp
       }
-      if (nullScore >= beta) return [nullScore, []]
+      if (nullScore >= beta) {
+        this.nullMovePrunes++
+        return [nullScore, []]
+      }
     }
     const moves = this.ordered(pos, pos.legalMoves(), ttMove, ply)
     if (!moves.length) return [inCheck ? -SearchEngine.MATE + ply : 0, []]
@@ -790,6 +813,10 @@ export class SearchEngine {
     const searchedQuiets: Move[] = []
     for (let i = 0; i < moves.length; i++) {
       const move = moves[i]
+      const side = pos.side
+      const previousMove = this.previousMoves[ply]
+      const historyScore = (this.history.get(this.hkey(side, move)) ?? 0) +
+        (previousMove ? this.continuationHistory.get(this.continuationKey(side, move, previousMove)) ?? 0 : 0)
       const capture = !!pos.board[move.to] || move.enPassant
       pos.push(move)
       this.previousMoves[ply + 1] = move
@@ -799,16 +826,21 @@ export class SearchEngine {
       try {
         const givesCheck = pos.inCheck()
         if (i === 0) {
-          const r = this.negamax(pos, depth - 1, -beta, -alpha, ply + 1)
+          const r = this.negamax(pos, depth - 1, -beta, -alpha, ply + 1, allowNullMove, historyStart)
           score = -r[0]; childLine = r[1]
         } else {
           let reduction = 0
-          if (depth >= 3 && i >= 3 && quiet && !inCheck && !givesCheck) reduction = depth >= 6 && i >= 8 ? 2 : 1
+          if (depth >= 3 && i >= 3 && quiet && !inCheck && !givesCheck) {
+            reduction = depth >= 6 && i >= 8 ? 2 : 1
+            if (historyScore >= 6_000) reduction--
+            else if (historyScore <= -6_000) reduction++
+            reduction = Math.max(0, Math.min(depth - 2, reduction))
+          }
           if (reduction > 0) this.lmrReductions++
-          let r = this.negamax(pos, Math.max(0, depth - 1 - reduction), -alpha - 1, -alpha, ply + 1)
+          let r = this.negamax(pos, Math.max(0, depth - 1 - reduction), -alpha - 1, -alpha, ply + 1, allowNullMove, historyStart)
           score = -r[0]; childLine = r[1]
           if (score > alpha && (reduction || score < beta)) {
-            r = this.negamax(pos, depth - 1, -beta, -alpha, ply + 1)
+            r = this.negamax(pos, depth - 1, -beta, -alpha, ply + 1, allowNullMove, historyStart)
             score = -r[0]; childLine = r[1]
           }
         }
@@ -834,8 +866,10 @@ export class SearchEngine {
       if (quiet) searchedQuiets.push(move)
     }
     const flag = bestScore <= origAlpha ? 1 : bestScore >= beta ? 2 : 0
-    const previousEntry = this.tt.get(key)
-    if (!previousEntry || depth >= previousEntry[1] - 2 || flag === 0 && depth >= previousEntry[1]) {
+    const previousEntry = allowNullMove ? this.tt.get(key) : undefined
+    const replaceEntry = !previousEntry || depth >= previousEntry[1] ||
+      (flag === 0 && previousEntry[2] !== 0 && depth >= previousEntry[1] - 2)
+    if (allowNullMove && replaceEntry) {
       if (!previousEntry && this.tt.size >= 500_000) {
         let removed = 0
         for (const oldKey of this.tt.keys()) {
@@ -857,6 +891,7 @@ export class SearchEngine {
     this.aspirationResearches = 0
     this.lmrReductions = 0
     this.seePrunes = 0
+    this.nullMovePrunes = 0
     this.previousMoves.fill(null)
     this.stopped = false
     this.deadline = timeLimitMs ? startedAt + timeLimitMs : null
