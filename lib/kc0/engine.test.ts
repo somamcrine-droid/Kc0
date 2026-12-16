@@ -25,6 +25,28 @@ describe("KC0 V4.1 search", () => {
     expect(promotions.map((move) => move.promotion).sort()).toEqual(["b", "n", "q", "r"])
   })
 
+  it("searches legal check evasions beyond the quiet quiescence horizon", () => {
+    const position = new Position("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1")
+    const engine = new SearchEngine()
+    const quiescence = (engine as unknown as { quiescence: (pos: Position, alpha: number, beta: number, ply: number) => number }).quiescence
+
+    expect(position.inCheck()).toBe(true)
+    expect(position.legalMoves().length).toBeGreaterThan(0)
+    expect(quiescence.call(engine, position, -SearchEngine.INF, SearchEngine.INF, 12)).not.toBe(engine.evaluate(position))
+  })
+
+  it("recognizes repetition and fifty-move draws in quiescence", () => {
+    const repeated = new Position("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1")
+    const current = repeated.fen().split(" ").slice(0, 4).join(" ")
+    repeated.positionHistory = [current, current, current]
+    const engine = new SearchEngine()
+    const quiescence = (engine as unknown as { quiescence: (pos: Position, alpha: number, beta: number, ply: number) => number }).quiescence
+
+    expect(quiescence.call(engine, repeated, -SearchEngine.INF, SearchEngine.INF, 0)).toBe(0)
+    const fiftyMove = new Position("4k3/8/8/8/8/8/4r3/4K3 w - - 100 1")
+    expect(quiescence.call(engine, fiftyMove, -SearchEngine.INF, SearchEngine.INF, 0)).toBe(0)
+  })
+
   it("reports completed depth and measured search diagnostics", () => {
     const result = new SearchEngine().search(new Position(), 3, 10_000)
 

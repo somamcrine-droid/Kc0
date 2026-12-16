@@ -674,12 +674,12 @@ export class SearchEngine {
     this.nodes++
     this.seldepth = Math.max(this.seldepth, ply)
     if ((this.nodes & 255) === 0 && this.timeUp()) throw new TimeoutSignal()
+    if (pos.isDraw()) return 0
     const inCheck = pos.inCheck()
     let moves: Move[]
     if (inCheck) {
       moves = pos.legalMoves()
       if (!moves.length) return -SearchEngine.MATE + ply
-      if (ply >= 12) return this.evaluate(pos)
     } else {
       const stand = this.evaluate(pos)
       if (stand >= beta) return beta
