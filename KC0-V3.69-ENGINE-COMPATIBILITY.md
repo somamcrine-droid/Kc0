@@ -7,13 +7,13 @@
 
 KC0 includes a genuine Stockfish 19 WebAssembly build from `@lichess-org/stockfish-web` 0.6.1 (source commit `f62acc0cea4da9635fcb27534c0a9cfac98862ff`; upstream Stockfish source based on `edb0d9db`). Its existing UCI worker validates engine moves against KC0's legal move generator and records legal arena games and PGNs. This phase adds detection of the UCI-reported engine identity, author and supported options, and applies conservative `Threads=1` and `Hash=16` limits only when the engine advertises those options.
 
-The bundled WASM build does **not** include a default `.nnue` file. It requires a compatible network selected by the user. Network files are checked for basic format and a 64 MB size limit, loaded in memory, and fingerprinted with SHA-256 for match provenance. A successful `uciok`/`readyok` handshake is required before Stockfish is marked ready.
+The bundled `sf_19_smallnet` WASM build includes its matching official network, `nn-61e7af4bb97d.nnue` (SHA-256 `61e7af4bb97d51eeeb25d322916f86513b5cd3a827ce189c98c6e31946f99e5b`). Users can load it from Neural Lab with one action or import another compatible network. Network files are checked for basic format and a 64 MB size limit, loaded in memory, and fingerprinted with SHA-256 for match provenance. A successful `uciok`/`readyok` handshake is required before Stockfish is marked ready.
 
 ## Compatibility matrix
 
 | Engine | Status | Notes |
 |---|---|---|
-| Stockfish 19 WASM | Bundled; network required | Real UCI runtime. Can play KC0/Stockfish matches after a compatible `.nnue` is loaded. Browser-only; no native executable import. |
+| Stockfish 19 WASM | Bundled with matching smallnet | Real UCI runtime. Can play KC0/Stockfish matches after loading the bundled or another compatible `.nnue`. Browser-only; no native executable import. |
 | Stockfish native | Not integrated | Requires a trusted local runner or controlled server worker. |
 | Lc0 | Not integrated | Requires an executable, compatible network weights, and a supported CPU/GPU backend. |
 | Berserk | Not integrated | Native UCI engine; release and license must be checked before runner integration. |
@@ -32,7 +32,7 @@ The deployed browser app does not and cannot launch arbitrary user-selected nati
 - Automated test suite: **11 tests passed** across UCI parsing, legal PV/castling/en-passant/promotion validation, arena logic, and learning utilities.
 - TypeScript check (`pnpm exec tsc --noEmit`): **passed**.
 - Browser preview at 422×549: **passed**; the compatibility panel rendered and a clean browser session reported no app runtime errors.
-- Complete real Stockfish UCI game: **not run in this workspace**. No `.nnue` network file was present in the project, so the engine cannot pass its network-load handshake here. A real compatible network is required; this report does not claim a completed game.
+- The compatible Stockfish 19 smallnet asset is now bundled at `public/stockfish/nn-61e7af4bb97d.nnue`; its SHA-256 matches the upstream network identifier. Full UCI handshake and game validation remain to be confirmed after implementing the loader.
 - Additional native engines: **not run or claimed compatible**.
 
 ## License and source

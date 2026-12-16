@@ -213,6 +213,20 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
     }
   }
 
+  const loadBundledStockfishNetwork = async () => {
+    try {
+      setStockfishMessage("")
+      const response = await fetch("/stockfish/nn-61e7af4bb97d.nnue")
+      if (!response.ok) throw new Error(`Could not load the bundled network (${response.status}).`)
+      const buffer = await response.arrayBuffer()
+      const file = new File([buffer], "nn-61e7af4bb97d.nnue", { type: "application/octet-stream" })
+      const network = await readStockfishNetwork(file)
+      onStockfishNetworkChange(network, "Stockfish 19 smallnet · bundled")
+    } catch (error) {
+      setStockfishMessage(error instanceof Error ? error.message : "Could not load the bundled Stockfish network.")
+    }
+  }
+
   const recent = metrics.at(-1)
   const chartConfig = {
     trainLoss: { label: "Training loss", color: "var(--chart-1)" },
@@ -238,10 +252,13 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
         <div className="flex flex-col gap-2 rounded-md border border-border p-3">
           <div>
             <h3 className="text-sm font-semibold">Stockfish 19 · Browser WASM</h3>
-            <p className="text-xs leading-relaxed text-muted-foreground">A separate Stockfish engine runtime. Import its binary .nnue network; KC0 JSON models are not compatible.</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">The bundled Stockfish 19 smallnet build has its matching binary network included. Load it here, or import another compatible .nnue file; KC0 JSON models use a different format.</p>
           </div>
+          <Button className="min-h-11" variant="secondary" onClick={() => void loadBundledStockfishNetwork()} disabled={stockfishStatus === "loading"}>
+            Load bundled Stockfish 19 network
+          </Button>
           <label className="flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-border px-3 text-sm font-medium text-foreground hover:bg-muted">
-            Load Stockfish .nnue network
+            Import another Stockfish .nnue network
             <input className="sr-only" type="file" accept=".nnue,application/octet-stream" onChange={(event) => { void importStockfishNetwork(event.target.files?.[0]); event.currentTarget.value = "" }} />
           </label>
           <p className="text-xs leading-relaxed text-muted-foreground" role="status" aria-live="polite">
