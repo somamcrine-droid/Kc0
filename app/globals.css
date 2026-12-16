@@ -274,12 +274,13 @@ html[data-animations="off"] .board-capture-pulse::after {
 }
 
 .piece-move-arrival {
-  animation: piece-arrival 190ms cubic-bezier(.2,.8,.25,1) both;
+  animation: piece-arrival 120ms cubic-bezier(.2,.8,.25,1) both;
+  backface-visibility: hidden;
   will-change: transform, opacity;
 }
 
 .piece-promotion-arrival {
-  animation-duration: 260ms;
+  animation-duration: 160ms;
 }
 
 .board-capture-pulse::after {

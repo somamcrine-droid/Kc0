@@ -235,7 +235,7 @@ export function KC0App() {
   const profileSettings = ENGINE_PROFILES[engineProfile]
   const searchDepth = Math.min(depth, profileSettings.maxDepth)
   const searchTimeMs = Math.min(timeSec * 1000, profileSettings.maxTimeMs)
-  const moveTimeMs = quickMoves ? Math.min(searchTimeMs, 250) : searchTimeMs
+  const moveTimeMs = quickMoves ? Math.min(searchTimeMs, 150) : searchTimeMs
   const lastMove = moves.length ? moves[moves.length - 1] : null
   const checkmatedSquare = pos.kingSquare(pos.side)
 
@@ -922,7 +922,7 @@ export function KC0App() {
               onChange={(event) => setQuickMoves(event.target.checked)}
               className="size-4 accent-primary"
             />
-            Quick engine moves (≤250 ms); analysis keeps the full time limit
+            Quick engine moves (≤150 ms); analysis keeps the full time limit
           </label>
           <label className={`${label} col-span-2`}>
             Engine backend
