@@ -864,7 +864,13 @@ export class SearchEngine {
       this.deadline = null
       return { move: null, score: 0, line: [], nodes: 0, stats: this.statsAtDepth(0, startedAt) }
     }
-    let best: Move | null = pos.legalMoves()[0] ?? null
+    const rootMoves = pos.legalMoves()
+    if (!rootMoves.length) {
+      this.deadline = null
+      const score = pos.inCheck() ? -SearchEngine.MATE : 0
+      return { move: null, score, line: [], nodes: 0, stats: this.statsAtDepth(0, startedAt) }
+    }
+    let best: Move | null = rootMoves[0]
     let bestScore = this.evaluate(pos)
     let bestLine: Move[] = best ? [best] : []
     let completedDepth = 0

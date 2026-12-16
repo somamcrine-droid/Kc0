@@ -47,6 +47,18 @@ describe("KC0 V4.1 search", () => {
     expect(quiescence.call(engine, fiftyMove, -SearchEngine.INF, SearchEngine.INF, 0)).toBe(0)
   })
 
+  it("returns mate and stalemate scores at terminal roots", () => {
+    const checkmate = new SearchEngine().search(new Position("7k/6Q1/5K2/8/8/8/8/8 b - - 0 1"), 4)
+    expect(checkmate.move).toBeNull()
+    expect(checkmate.score).toBe(-SearchEngine.MATE)
+    expect(checkmate.nodes).toBe(0)
+
+    const stalemate = new SearchEngine().search(new Position("7k/5Q2/5K2/8/8/8/8/8 b - - 0 1"), 4)
+    expect(stalemate.move).toBeNull()
+    expect(stalemate.score).toBe(0)
+    expect(stalemate.nodes).toBe(0)
+  })
+
   it("reports completed depth and measured search diagnostics", () => {
     const result = new SearchEngine().search(new Position(), 3, 10_000)
 
