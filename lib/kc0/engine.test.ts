@@ -192,6 +192,41 @@ describe("KC0 V4.1 search", () => {
     expect(Math.abs(result.score)).toBeGreaterThanOrEqual(SearchEngine.MATE - 2)
   })
 
+  it("verifies mate-in-one only after finding a complete legal variation", () => {
+    const position = new Position("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1")
+    const originalFen = position.fen()
+    const result = new SearchEngine().searchForcedMate(position, 3, 5_000, 50_000)
+
+    expect(result.status).toBe("verified")
+    expect(result.mateMoves).toBe(1)
+    expect(result.line.length).toBeGreaterThan(0)
+    expect(position.fen()).toBe(originalFen)
+    const replay = new Position(originalFen)
+    for (const move of result.line) {
+      const legalMove = replay.legalMoves().find((candidate) => moveUci(candidate) === moveUci(move))
+      expect(legalMove).toBeDefined()
+      replay.push(legalMove!)
+    }
+    expect(replay.result()).toBe(position.side === "w" ? "1-0" : "0-1")
+  })
+
+  it("reports an exhausted resource budget as incomplete, not as a mate claim", () => {
+    const result = new SearchEngine().searchForcedMate(new Position(), 5, 5_000, 1)
+
+    expect(result.status).toBe("incomplete")
+    expect(result.mateMoves).toBeNull()
+    expect(result.nodes).toBe(2)
+  })
+
+  it("reports no forced mate for drawn material without inventing a variation", () => {
+    const result = new SearchEngine().searchForcedMate(new Position("4k3/8/8/8/8/8/8/4K3 w - - 0 1"), 3, 5_000, 50_000)
+
+    expect(result.status).toBe("not-found")
+    expect(result.mateMoves).toBeNull()
+    expect(result.line).toEqual([])
+    expect(result.searchedMateMoves).toBe(3)
+  })
+
   it("records deterministic fixed-depth benchmark positions", () => {
     const fixtures = [
       { name: "start-depth-4", fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", depth: 4 },

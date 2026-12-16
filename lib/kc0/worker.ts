@@ -3,6 +3,7 @@ import { parseUciIdentity, parseUciInfo, parseUciMove, parseUciOption, parseUciP
 
 export type WorkerRequest =
   | { id: number; type: "search"; fen: string; moves: Move[]; depth: number; timeMs: number; evalMode?: "classical" | "neural" | "hybrid"; model?: import("./nnue").NnueModel | null }
+  | { id: number; type: "mate-search"; fen: string; maxMateMoves: number; timeMs: number; nodeLimit: number }
   | { id: number; type: "mcts"; fen: string; moves: Move[]; sims: number; evalMode?: "classical" | "neural" | "hybrid"; model?: import("./nnue").NnueModel | null }
   | { id: number; type: "stockfish-load"; network: ArrayBuffer }
   | { id: number; type: "stockfish-search"; fen: string; depth: number; timeMs?: number }
@@ -19,6 +20,7 @@ export type WorkerResponse =
   | { id: number; type: "stockfish-metadata"; engineName: string | null; author: string | null; options: UciOption[]; resourceSettings: string[] }
   | { id: number; type: "selftest"; results: { name: string; ok: boolean; detail: string }[] }
   | { id: number; type: "benchmark"; rows: { name: string; nodes: number; ms: number; nps: number }[] }
+  | { id: number; type: "mate-search"; status: "verified" | "not-found" | "incomplete"; mateMoves: number | null; searchedMateMoves: number; line: Move[]; nodes: number; ms: number }
   | { id: number; type: "error"; message: string }
 
 type StockfishInstance = {
@@ -221,6 +223,10 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         post({ id: request.id, type: "info", depth, score, nodes, line, seldepth: stats.seldepth, nps: stats.nps, stats }),
       )
       post({ id: request.id, type: "done", move: result.move, score: result.score, line: result.line, nodes: result.nodes, ms: result.stats?.ms ?? performance.now() - startedAt, seldepth: result.stats?.seldepth, nps: result.stats?.nps, stats: result.stats })
+    } else if (request.type === "mate-search") {
+      const position = new Position(request.fen)
+      const result = engine.searchForcedMate(position, request.maxMateMoves, request.timeMs, request.nodeLimit)
+      post({ id: request.id, type: "mate-search", ...result })
     } else if (request.type === "mcts") {
       mcts.evaluator.evaluationMode = request.evalMode ?? "classical"
       mcts.evaluator.nnueModel = request.model ?? null

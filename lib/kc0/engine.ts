@@ -882,6 +882,69 @@ export class SearchEngine {
     return [bestScore, bestLine]
   }
 
+  searchForcedMate(pos: Position, maxMateMoves = 3, timeLimitMs = 2_000, nodeLimit = 300_000) {
+    const startedAt = performance.now()
+    const attacker = pos.side
+    const maxMoves = Number.isFinite(maxMateMoves) ? Math.max(1, Math.min(20, Math.floor(maxMateMoves))) : 3
+    const boundedTimeMs = Number.isFinite(timeLimitMs) ? Math.max(1, Math.min(120_000, Math.floor(timeLimitMs))) : 2_000
+    const maxNodes = Number.isFinite(nodeLimit) ? Math.max(1, Math.min(5_000_000, Math.floor(nodeLimit))) : 300_000
+    const deadline = startedAt + boundedTimeMs
+    let nodes = 0
+    let searchedMateMoves = 0
+    let verified: Move[] | null = null
+    let aborted = false
+
+    const prove = (remainingPlies: number): Move[] | null | undefined => {
+      if (++nodes > maxNodes || performance.now() >= deadline) {
+        aborted = true
+        return undefined
+      }
+      const moves = pos.legalMoves()
+      if (!moves.length) return pos.inCheck() && pos.side !== attacker ? [] : null
+      if (pos.isDraw() || remainingPlies === 0) return null
+
+      const attackerTurn = pos.side === attacker
+      const ordered = this.ordered(pos, moves, null, 0)
+      let defenderLine: Move[] | null = null
+      for (const move of ordered) {
+        pos.push(move)
+        let continuation: Move[] | null | undefined
+        try {
+          continuation = prove(remainingPlies - 1)
+        } finally {
+          pos.pop()
+        }
+        if (continuation === undefined) return undefined
+        if (attackerTurn) {
+          if (continuation !== null) return [move, ...continuation]
+        } else {
+          if (continuation === null) return null
+          defenderLine ??= [move, ...continuation]
+        }
+      }
+      return attackerTurn ? null : defenderLine
+    }
+
+    for (let mateMoves = 1; mateMoves <= maxMoves; mateMoves++) {
+      const result = prove(mateMoves * 2 - 1)
+      if (result === undefined) break
+      searchedMateMoves = mateMoves
+      if (result !== null) {
+        verified = result
+        break
+      }
+    }
+
+    return {
+      status: verified ? "verified" as const : aborted ? "incomplete" as const : "not-found" as const,
+      mateMoves: verified ? Math.ceil(verified.length / 2) : null,
+      searchedMateMoves,
+      line: verified ?? [],
+      nodes,
+      ms: Math.max(0, performance.now() - startedAt),
+    }
+  }
+
   search(pos: Position, depth = 4, timeLimitMs: number | null = null, info?: InfoCallback): SearchResult {
     const startedAt = performance.now()
     this.nodes = 0

@@ -61,6 +61,8 @@ export function KC0App() {
   const [busy, setBusy] = useState<null | "move" | "analyze">(null)
   const [info, setInfo] = useState<{ depth: number; score: number; nodes: number; line: string; ms?: number; nps?: number; seldepth?: number; iterationSwing?: number | null; stats?: SearchStats } | null>(null)
   const [candidateResults, setCandidateResults] = useState<{ move: Move; score: number; line: string; nodes: number }[]>([])
+  const [mateDepth, setMateDepth] = useState(5)
+  const [mateResult, setMateResult] = useState<{ status: "verified" | "not-found" | "incomplete"; mateMoves: number | null; searchedMateMoves: number; line: string; nodes: number; ms: number } | null>(null)
   const [hint, setHint] = useState<Move | null>(null)
   const [fenText, setFenText] = useState(START_FEN)
   const [pgnText, setPgnText] = useState("")
@@ -422,7 +424,23 @@ export function KC0App() {
 
   useEffect(() => {
     setCandidateResults([])
+    setMateResult(null)
   }, [moves, startFen])
+
+  const verifyMate = useCallback(async () => {
+    if (busy || result) return
+    setBusy("analyze")
+    setMateResult(null)
+    try {
+      const response = await request({ type: "mate-search", fen: pos.fen(), maxMateMoves: mateDepth, timeMs: 5_000, nodeLimit: 500_000 })
+      if (response.type !== "mate-search") throw new Error(response.type === "error" ? response.message : "Mate verification ended unexpectedly.")
+      setMateResult({ ...response, line: lineToSan(response.line) })
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Mate verification could not be completed.")
+    } finally {
+      setBusy(null)
+    }
+  }, [busy, lineToSan, mateDepth, pos, request, result])
 
   const compareCandidates = useCallback(async () => {
     if (busy || result || !legal.length) return
@@ -991,6 +1009,23 @@ export function KC0App() {
             <p className="text-muted-foreground">No search yet. Static eval {formatScore(staticEval)}.</p>
           )}
           <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Eval is a centipawn engine score, not win probability. Last-depth change is a search-stability signal, not calibrated confidence. W/D/L and uncertainty estimates are hidden until calibrated against suitable data.</p>
+          <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Deep mate verification</h3>
+            <div className="flex items-end gap-2">
+              <label className={`${label} flex-1`}>Search up to
+                <select value={mateDepth} onChange={(event) => setMateDepth(Number(event.target.value))} className="h-11 w-full rounded-md border border-input bg-background px-2 text-base">
+                  {[3, 5, 7, 10, 15, 20].map((limit) => <option key={limit} value={limit}>Mate in {limit}</option>)}
+                </select>
+              </label>
+              <Button className="h-11 flex-1" variant="secondary" onClick={verifyMate} disabled={!!busy || !!result}>Verify</Button>
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">Exhaustively checks legal defenses to the configured limit with a 5-second / 500,000-node cap. Larger searches may stop incomplete; no-mate means none found within the fully searched limit.</p>
+            {mateResult && <div className="rounded-md border border-border bg-background/60 p-2 text-xs" role="status" aria-live="polite">
+              <p className="font-medium">{mateResult.status === "verified" ? `Verified forced mate in ${mateResult.mateMoves}` : mateResult.status === "incomplete" ? `Incomplete — fully searched through mate in ${mateResult.searchedMateMoves}` : `No forced mate found through mate in ${mateResult.searchedMateMoves}`}</p>
+              <p className="mt-1 text-muted-foreground">{mateResult.nodes.toLocaleString()} nodes · {(mateResult.ms / 1000).toFixed(2)}s</p>
+              {mateResult.line && <p className="mt-1 break-words font-mono leading-relaxed">{mateResult.line}</p>}
+            </div>}
+          </div>
           <p className="mt-2 text-xs text-muted-foreground">Opening: {opening}</p>
         </div>
         <section className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3" aria-labelledby="candidate-lines-title">
