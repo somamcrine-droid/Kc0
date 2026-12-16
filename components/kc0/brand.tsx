@@ -11,8 +11,8 @@ export function KC0Wordmark({ className = "" }: { className?: string }) {
         <KC0Mark className="size-full max-h-full max-w-full scale-[1.12] object-cover" />
       </div>
       <div className="leading-none">
-        <div className="font-sans text-lg font-semibold tracking-tight">Tonkao.xyz</div>
-        <div className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">KC0 · Chess engine lab</div>
+        <div className="font-sans text-lg font-semibold tracking-tight">kaochesszero0</div>
+        <div className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Tonkao.xyz · Chess engine lab</div>
       </div>
     </div>
   )

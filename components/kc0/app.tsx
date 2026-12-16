@@ -71,7 +71,7 @@ export function KC0App() {
   const [uiTheme, setUiTheme] = useState<UiTheme>("obsidian")
   const [thinkingMode, setThinkingMode] = useState<ThinkingMode>("deep")
   const [boardTheme, setBoardTheme] = useState<"sage" | "slate" | "sand">("sage")
-  const [pieceSet, setPieceSet] = useState<"neo" | "classic" | "provided">("provided")
+  const [pieceSet, setPieceSet] = useState<"neo" | "classic" | "provided">("neo")
   const [soundEnabled, setSoundEnabled] = useState(false)
   const [soundVolume, setSoundVolume] = useState(45)
   const [soundTheme, setSoundTheme] = useState<"soft" | "classic" | "arcade">("soft")
@@ -97,7 +97,7 @@ export function KC0App() {
     void Promise.all([
       loadPreference<UiTheme>("kc0-theme", "obsidian"),
       loadPreference("kc0-board-theme", "sage" as const),
-      loadPreference("kc0-piece-set", "provided" as const),
+      loadPreference<"neo" | "classic" | "provided">("kc0-piece-set", "neo"),
       loadPreference("kc0-sound-enabled", false),
       loadPreference("kc0-sound-volume", 45),
       loadPreference("kc0-sound-theme", "soft" as const),
@@ -108,7 +108,9 @@ export function KC0App() {
       setUiTheme(theme)
       document.documentElement.dataset.theme = theme
       setBoardTheme(board)
-      setPieceSet(pieces)
+      const nextPieceSet = pieces === "provided" ? "neo" : pieces
+      setPieceSet(nextPieceSet)
+      if (pieces === "provided") void savePreference("kc0-piece-set", nextPieceSet)
       setSoundEnabled(sound)
       setSoundVolume(volume)
       setSoundTheme(soundStyle)
