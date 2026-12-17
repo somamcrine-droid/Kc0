@@ -297,6 +297,7 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
               <dt className="text-muted-foreground">Aspiration retries</dt><dd>{searchStats.aspirationResearches.toLocaleString()}</dd>
               <dt className="text-muted-foreground">LMR reductions</dt><dd>{searchStats.lmrReductions.toLocaleString()}</dd>
               <dt className="text-muted-foreground">SEE prunes</dt><dd>{searchStats.seePrunes.toLocaleString()}</dd>
+              <dt className="text-muted-foreground">Verification searches · total NMP cutoffs</dt><dd>{searchStats.nullMoveVerifications.toLocaleString()} · {searchStats.nullMovePrunes.toLocaleString()}</dd>
             </dl>
             <p className="break-words font-mono text-xs leading-relaxed text-muted-foreground">PV · {searchPv || "—"}</p>
           </> : <p className="text-xs leading-relaxed text-muted-foreground">Unavailable until KC0 alpha-beta completes a search. Neural confidence and hybrid weights are not calibrated, so they are not reported as real metrics.</p>}

@@ -33,6 +33,7 @@ describe("KC0 fixed-depth search benchmark", () => {
         lmrReductions: result.stats?.lmrReductions ?? 0,
         ttHits: result.stats?.ttHits ?? 0,
         nullMovePrunes: result.stats?.nullMovePrunes ?? 0,
+        nullMoveVerifications: result.stats?.nullMoveVerifications ?? 0,
       }
     })
 
@@ -41,5 +42,6 @@ describe("KC0 fixed-depth search benchmark", () => {
     expect(results[0].aspirationResearches).toBeGreaterThan(0)
     expect(results[0].lmrReductions).toBeGreaterThan(0)
     expect(results[2].nullMovePrunes).toBeGreaterThan(0)
+    expect(results[2].nullMoveVerifications).toBeGreaterThan(0)
   })
 })

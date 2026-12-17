@@ -220,6 +220,17 @@ describe("KC0 V4.1 search", () => {
     expect(engine.tt.get(childKey)).toEqual(deepBound)
   })
 
+  it("verifies deep null-move cutoffs without mutating the root position", () => {
+    const position = new Position()
+    const originalFen = position.fen()
+    const result = new SearchEngine().search(position, 7)
+
+    expect(result.stats?.nullMoveVerifications).toBeGreaterThan(0)
+    expect(position.fen()).toBe(originalFen)
+    expect(result.move).not.toBeNull()
+    expect(position.legalMoves().some((move) => moveUci(move) === moveUci(result.move!))).toBe(true)
+  })
+
   it("keeps a legal completed result when interrupted between iterations", () => {
     const engine = new SearchEngine()
     const result = engine.search(new Position(), 8, null, () => { engine.stopped = true })

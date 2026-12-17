@@ -1013,6 +1013,7 @@ export function KC0App() {
                 <dt className="text-muted-foreground">Aspiration retries</dt><dd>{info.stats.aspirationResearches.toLocaleString()}</dd>
                 <dt className="text-muted-foreground">LMR reductions</dt><dd>{info.stats.lmrReductions.toLocaleString()}</dd>
                 <dt className="text-muted-foreground">SEE prunes</dt><dd>{info.stats.seePrunes.toLocaleString()}</dd>
+                <dt className="text-muted-foreground">Verification searches / total NMP cutoffs</dt><dd>{info.stats.nullMoveVerifications.toLocaleString()} / {info.stats.nullMovePrunes.toLocaleString()}</dd>
               </>)}
               <dt className="text-muted-foreground">PV</dt><dd className="break-words font-mono text-xs">{info.line || "—"}</dd>
               {info.depth > 1 && info.iterationSwing !== null && info.iterationSwing !== undefined && (<><dt className="text-muted-foreground">Last-depth change</dt><dd>{info.iterationSwing} cp</dd></>)}

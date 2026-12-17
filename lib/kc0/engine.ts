@@ -493,6 +493,7 @@ export interface SearchStats {
   lmrReductions: number
   seePrunes: number
   nullMovePrunes: number
+  nullMoveVerifications: number
 }
 export type InfoCallback = (depth: number, score: number, nodes: number, line: Move[], stats: SearchStats) => void
 export interface SearchResult { move: Move | null; score: number; line: Move[]; nodes: number; stats?: SearchStats }
@@ -509,6 +510,7 @@ export class SearchEngine {
   lmrReductions = 0
   seePrunes = 0
   nullMovePrunes = 0
+  nullMoveVerifications = 0
   deadline: number | null = null
   stopped = false
   killers = new Map<number, (Move | null)[]>()
@@ -764,6 +766,7 @@ export class SearchEngine {
       lmrReductions: this.lmrReductions,
       seePrunes: this.seePrunes,
       nullMovePrunes: this.nullMovePrunes,
+      nullMoveVerifications: this.nullMoveVerifications,
     }
   }
 
@@ -807,16 +810,25 @@ export class SearchEngine {
       pos.side = previousSide === "w" ? "b" : "w"
       pos.ep = null
       let nullScore: number
+      const reduction = 2 + Math.floor(depth / 4)
       try {
-        const reduction = 2 + Math.floor(depth / 4)
         nullScore = -this.negamax(pos, depth - 1 - reduction, -beta, -beta + 1, ply + 1, false, pos.positionHistory.length)[0]
       } finally {
         pos.side = previousSide
         pos.ep = previousEp
       }
       if (nullScore >= beta) {
-        this.nullMovePrunes++
-        return [nullScore, []]
+        if (depth >= 6) {
+          this.nullMoveVerifications++
+          const verificationScore = this.negamax(pos, depth - reduction, beta - 1, beta, ply, false, historyStart)[0]
+          if (verificationScore >= beta) {
+            this.nullMovePrunes++
+            return [verificationScore, []]
+          }
+        } else {
+          this.nullMovePrunes++
+          return [nullScore, []]
+        }
       }
     }
     const moves = this.ordered(pos, pos.legalMoves(), ttMove, ply)
@@ -970,6 +982,7 @@ export class SearchEngine {
     this.lmrReductions = 0
     this.seePrunes = 0
     this.nullMovePrunes = 0
+    this.nullMoveVerifications = 0
     this.previousMoves.fill(null)
     this.stopped = false
     this.deadline = timeLimitMs ? startedAt + timeLimitMs : null
