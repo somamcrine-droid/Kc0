@@ -220,6 +220,18 @@ describe("KC0 V4.1 search", () => {
     expect(engine.tt.get(childKey)).toEqual(deepBound)
   })
 
+  it("evicts one cold TT entry at a time while enforcing the configured capacity", () => {
+    const position = new Position()
+    const engine = new SearchEngine()
+    engine.maxTtEntries = 4
+    const result = engine.search(position, 4)
+
+    expect(result.move).not.toBeNull()
+    expect(result.stats?.ttEvictions).toBeGreaterThan(0)
+    expect(engine.tt.size).toBeLessThanOrEqual(4)
+    expect(position.legalMoves().some((move) => moveUci(move) === moveUci(result.move!))).toBe(true)
+  })
+
   it("verifies deep null-move cutoffs without mutating the root position", () => {
     const position = new Position()
     const originalFen = position.fen()

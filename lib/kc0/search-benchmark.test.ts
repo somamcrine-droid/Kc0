@@ -32,6 +32,7 @@ describe("KC0 fixed-depth search benchmark", () => {
         aspirationResearches: result.stats?.aspirationResearches ?? 0,
         lmrReductions: result.stats?.lmrReductions ?? 0,
         ttHits: result.stats?.ttHits ?? 0,
+        ttEvictions: result.stats?.ttEvictions ?? 0,
         nullMovePrunes: result.stats?.nullMovePrunes ?? 0,
         nullMoveVerifications: result.stats?.nullMoveVerifications ?? 0,
       }

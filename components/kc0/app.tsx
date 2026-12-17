@@ -1009,7 +1009,7 @@ export function KC0App() {
               {info.ms !== undefined && (<><dt className="text-muted-foreground">Time</dt><dd>{(info.ms / 1000).toFixed(2)}s</dd></>)}
               {info.stats && (<>
                 <dt className="text-muted-foreground">TT hits / entries</dt><dd>{info.stats.ttHits.toLocaleString()} / {info.stats.hashEntries.toLocaleString()}</dd>
-                <dt className="text-muted-foreground">TT cutoffs</dt><dd>{info.stats.ttCutoffs.toLocaleString()}</dd>
+                <dt className="text-muted-foreground">TT cutoffs / evictions</dt><dd>{info.stats.ttCutoffs.toLocaleString()} / {(info.stats.ttEvictions ?? 0).toLocaleString()}</dd>
                 <dt className="text-muted-foreground">Aspiration retries</dt><dd>{info.stats.aspirationResearches.toLocaleString()}</dd>
                 <dt className="text-muted-foreground">LMR reductions</dt><dd>{info.stats.lmrReductions.toLocaleString()}</dd>
                 <dt className="text-muted-foreground">SEE prunes</dt><dd>{info.stats.seePrunes.toLocaleString()}</dd>

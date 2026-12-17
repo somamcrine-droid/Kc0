@@ -489,6 +489,7 @@ export interface SearchStats {
   hashEntries: number
   ttHits: number
   ttCutoffs: number
+  ttEvictions: number
   aspirationResearches: number
   lmrReductions: number
   seePrunes: number
@@ -502,10 +503,12 @@ export class SearchEngine {
   static MATE = 30000
   static INF = 32000
   tt = new Map<number, [number, number, number, Move | null]>()
+  maxTtEntries = 500_000
   nodes = 0
   seldepth = 0
   ttHits = 0
   ttCutoffs = 0
+  ttEvictions = 0
   aspirationResearches = 0
   lmrReductions = 0
   seePrunes = 0
@@ -762,6 +765,7 @@ export class SearchEngine {
       hashEntries: this.tt.size,
       ttHits: this.ttHits,
       ttCutoffs: this.ttCutoffs,
+      ttEvictions: this.ttEvictions,
       aspirationResearches: this.aspirationResearches,
       lmrReductions: this.lmrReductions,
       seePrunes: this.seePrunes,
@@ -897,11 +901,11 @@ export class SearchEngine {
     const replaceEntry = !previousEntry || depth >= previousEntry[1] ||
       (flag === 0 && previousEntry[2] !== 0 && depth >= previousEntry[1] - 2)
     if (allowNullMove && replaceEntry) {
-      if (!previousEntry && this.tt.size >= 500_000) {
-        let removed = 0
-        for (const oldKey of this.tt.keys()) {
-          this.tt.delete(oldKey)
-          if (++removed >= 50_000) break
+      if (!previousEntry && this.tt.size >= Math.max(1, Math.floor(this.maxTtEntries))) {
+        const oldestKey = this.tt.keys().next().value
+        if (oldestKey !== undefined) {
+          this.tt.delete(oldestKey)
+          this.ttEvictions++
         }
       }
       this.tt.set(key, [this.toTT(bestScore, ply), depth, flag, bestMove])
@@ -978,6 +982,7 @@ export class SearchEngine {
     this.seldepth = 0
     this.ttHits = 0
     this.ttCutoffs = 0
+    this.ttEvictions = 0
     this.aspirationResearches = 0
     this.lmrReductions = 0
     this.seePrunes = 0

@@ -293,7 +293,7 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
               <dt className="text-muted-foreground">Nodes · NPS</dt><dd>{searchStats.nodes.toLocaleString()} · {searchStats.nps.toLocaleString()}</dd>
               <dt className="text-muted-foreground">Search time</dt><dd>{(searchStats.ms / 1000).toFixed(2)}s</dd>
               <dt className="text-muted-foreground">TT hits · entries</dt><dd>{searchStats.ttHits.toLocaleString()} · {searchStats.hashEntries.toLocaleString()}</dd>
-              <dt className="text-muted-foreground">TT cutoffs</dt><dd>{searchStats.ttCutoffs.toLocaleString()}</dd>
+              <dt className="text-muted-foreground">TT cutoffs · evictions</dt><dd>{searchStats.ttCutoffs.toLocaleString()} · {searchStats.ttEvictions.toLocaleString()}</dd>
               <dt className="text-muted-foreground">Aspiration retries</dt><dd>{searchStats.aspirationResearches.toLocaleString()}</dd>
               <dt className="text-muted-foreground">LMR reductions</dt><dd>{searchStats.lmrReductions.toLocaleString()}</dd>
               <dt className="text-muted-foreground">SEE prunes</dt><dd>{searchStats.seePrunes.toLocaleString()}</dd>
