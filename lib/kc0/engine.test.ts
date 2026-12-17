@@ -185,7 +185,7 @@ describe("KC0 V4.1 search", () => {
     expect(historyWeighted.stats?.lmrReductions).toBeLessThan(ordinary.stats?.lmrReductions ?? 0)
   })
 
-  it("does not expose an invalid TT hash move in an exact-cutoff PV", () => {
+  it("re-searches PV nodes instead of returning a truncated TT cutoff", () => {
     const position = new Position()
     const engine = new SearchEngine()
     engine.search(position, 1)
@@ -195,7 +195,8 @@ describe("KC0 V4.1 search", () => {
       negamax: (pos: Position, depth: number, alpha: number, beta: number, ply: number) => [number, Move[]]
     }).negamax(position, 1, -SearchEngine.INF, SearchEngine.INF, 1)
 
-    expect(line).toEqual([])
+    expect(line.length).toBeGreaterThan(0)
+    expect(position.legalMoves().some((move) => moveUci(move) === moveUci(line[0]))).toBe(true)
   })
 
   it("refreshes recently used TT entries and preserves deeper bounds", () => {

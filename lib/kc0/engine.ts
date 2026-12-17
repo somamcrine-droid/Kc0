@@ -796,7 +796,7 @@ export class SearchEngine {
       this.tt.delete(key)
       this.tt.set(key, entry)
     }
-    if (allowNullMove && entry && entry[1] >= depth && ply > 0) {
+    if (allowNullMove && entry && entry[1] >= depth && ply > 0 && alpha === beta - 1) {
       const s = this.fromTT(entry[0], ply)
       const flag = entry[2]
       if (flag === 0) {
