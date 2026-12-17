@@ -20,6 +20,7 @@ import { loadPreference, replaceMistakesForGame, saveGame, savePreference, type 
 import type { EvaluationMode } from "@/lib/kc0/engine"
 import type { NnueModel } from "@/lib/kc0/nnue"
 import type { UciOption } from "@/lib/kc0/uci"
+import { allocateMoveTime, formatClock, TIME_CONTROLS } from "@/lib/kc0/time-control"
 
 type Mode = "white" | "black" | "two" | "self"
 type Algo = "alphabeta" | "mcts"
@@ -60,6 +61,14 @@ export function KC0App() {
   const [nnueModel, setNnueModel] = useState<NnueModel | null>(null)
   const [depth, setDepth] = useState(4)
   const [timeSec, setTimeSec] = useState(3)
+  const [timeControlId, setTimeControlId] = useState("3+0")
+  const timeControl = TIME_CONTROLS.find((control) => control.id === timeControlId) ?? TIME_CONTROLS[4]
+  const [whiteClockMs, setWhiteClockMs] = useState(timeControl.initialMs)
+  const [blackClockMs, setBlackClockMs] = useState(timeControl.initialMs)
+  const [clockRunning, setClockRunning] = useState(false)
+  const [flaggedSide, setFlaggedSide] = useState<"w" | "b" | null>(null)
+  const clockedMoveCount = useRef(0)
+  const clockLastTickMs = useRef<number | null>(null)
   const [busy, setBusy] = useState<null | "move" | "analyze">(null)
   const [info, setInfo] = useState<{ depth: number; score: number; nodes: number; line: string; ms?: number; nps?: number; seldepth?: number; iterationSwing?: number | null; stats?: SearchStats } | null>(null)
   const [candidateResults, setCandidateResults] = useState<{ move: Move; score: number; line: string; nodes: number }[]>([])
@@ -242,9 +251,53 @@ export function KC0App() {
   const profileSettings = ENGINE_PROFILES[engineProfile]
   const searchDepth = Math.min(depth, profileSettings.maxDepth)
   const searchTimeMs = Math.min(timeSec * 1000, profileSettings.maxTimeMs)
-  const moveTimeMs = quickMoves ? Math.min(searchTimeMs, 150) : searchTimeMs
   const lastMove = moves.length ? moves[moves.length - 1] : null
   const checkmatedSquare = pos.kingSquare(pos.side)
+  const remainingClockMs = pos.side === "w" ? whiteClockMs : blackClockMs
+  const moveTimeMs = allocateMoveTime({
+    remainingMs: remainingClockMs,
+    incrementMs: timeControl.incrementMs,
+    legalMoveCount: legal.length,
+    inCheck: pos.inCheck(),
+    tacticalInstability: Math.min(1, Math.abs(info?.iterationSwing ?? 0) / 250),
+    profileCapMs: Math.min(searchTimeMs, profileSettings.maxTimeMs),
+  })
+
+  useEffect(() => {
+    const previousCount = clockedMoveCount.current
+    clockedMoveCount.current = moves.length
+    if (moves.length > previousCount) {
+      setClockRunning(true)
+      const increment = timeControl.incrementMs
+      if (increment > 0) {
+        if (pos.side === "b") setWhiteClockMs((clock) => clock + increment)
+        else setBlackClockMs((clock) => clock + increment)
+      }
+    }
+  }, [moves.length, pos.side, timeControl.incrementMs])
+
+  useEffect(() => {
+    if (!clockRunning || result || flaggedSide) {
+      clockLastTickMs.current = null
+      return
+    }
+    clockLastTickMs.current ??= Date.now()
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      const elapsedMs = Math.max(1, now - (clockLastTickMs.current ?? now))
+      clockLastTickMs.current = now
+      if (pos.side === "w") {
+        const next = Math.max(0, whiteClockMs - elapsedMs)
+        setWhiteClockMs(next)
+        if (next === 0) setFlaggedSide("w")
+      } else {
+        const next = Math.max(0, blackClockMs - elapsedMs)
+        setBlackClockMs(next)
+        if (next === 0) setFlaggedSide("b")
+      }
+    }, 200)
+    return () => window.clearInterval(timer)
+  }, [blackClockMs, clockRunning, flaggedSide, pos.side, result, whiteClockMs])
 
   useEffect(() => {
     const previousCount = previousMoveCount.current
@@ -311,7 +364,7 @@ export function KC0App() {
     : `${pos.side === "w" ? "White" : "Black"} to move${pos.inCheck() ? " — check" : ""}`
 
   const engineTurn =
-    !result && ((mode === "white" && pos.side === "b") || (mode === "black" && pos.side === "w") || mode === "self")
+    !result && !flaggedSide && ((mode === "white" && pos.side === "b") || (mode === "black" && pos.side === "w") || mode === "self")
 
   const request = useCallback((req: Req, onInfo?: (r: WorkerResponse) => void) => {
     return new Promise<WorkerResponse>((resolve) => {
@@ -353,7 +406,8 @@ export function KC0App() {
 
   const search = useCallback(
     async (purpose: "move" | "analyze") => {
-      if (busy) return
+      if (busy || (purpose === "move" && flaggedSide)) return
+      if (purpose === "move") setClockRunning(true)
       if (purpose === "move" && bookEnabled && polyglotBook) {
         try {
           const bookMove = choosePolyglotMove(pos.fen(), polyglotBook.data, pos.legalMoves())
@@ -424,7 +478,7 @@ export function KC0App() {
         setMoves((prev) => [...prev, res.move as Move])
       }
     },
-    [algo, bookEnabled, busy, depth, engineBackend, engineProfile, evaluationMode, lineToSan, loadMittensEngine, mittensStatus, moves, nnueModel, polyglotBook, pos, profileSettings, quickMoves, request, searchDepth, searchTimeMs, moveTimeMs, startFen, staticEval, stockfishStatus, timeSec],
+    [algo, bookEnabled, busy, depth, engineBackend, engineProfile, evaluationMode, flaggedSide, lineToSan, loadMittensEngine, mittensStatus, moves, nnueModel, polyglotBook, pos, profileSettings, quickMoves, request, searchDepth, searchTimeMs, moveTimeMs, startFen, staticEval, stockfishStatus, timeSec],
   )
 
   useEffect(() => {
@@ -512,7 +566,8 @@ export function KC0App() {
   }, [engineTurn, busy, pending, search])
 
   const onSquare = (sq: number) => {
-    if (result || busy === "move" || engineTurn) return
+    if (result || flaggedSide || busy === "move" || engineTurn) return
+    setClockRunning(true)
     const mv = targets.filter((m) => m.to === sq)
     if (mv.length) {
       if (mv.length > 1) setPending(mv)
@@ -540,7 +595,12 @@ export function KC0App() {
     cancel()
     setStartFen(fen)
     setFenText(fen)
+    clockedMoveCount.current = ms.length
     setMoves(ms)
+    setWhiteClockMs(timeControl.initialMs)
+    setBlackClockMs(timeControl.initialMs)
+    setClockRunning(false)
+    setFlaggedSide(null)
     setSelected(null)
     setPending(null)
     setHint(null)
@@ -902,6 +962,30 @@ export function KC0App() {
 
       <aside className="flex w-full min-w-0 flex-col gap-4">
         <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3">
+          <div className="col-span-2 grid grid-cols-2 gap-3" aria-label="Game clocks">
+            <div className={`rounded-md border border-border px-3 py-3 font-mono text-2xl tabular-nums ${pos.side === "w" && clockRunning && !flaggedSide ? "bg-primary/10 text-foreground" : "bg-background text-muted-foreground"}`} aria-label={`White clock ${formatClock(whiteClockMs)}`}>
+              <span className="mb-1 block font-sans text-xs uppercase tracking-wide">White</span>{formatClock(whiteClockMs)}
+            </div>
+            <div className={`rounded-md border border-border px-3 py-3 font-mono text-2xl tabular-nums ${pos.side === "b" && clockRunning && !flaggedSide ? "bg-primary/10 text-foreground" : "bg-background text-muted-foreground"}`} aria-label={`Black clock ${formatClock(blackClockMs)}`}>
+              <span className="mb-1 block font-sans text-xs uppercase tracking-wide">Black</span>{formatClock(blackClockMs)}
+            </div>
+          </div>
+          {flaggedSide && <p className="col-span-2 text-sm font-medium text-destructive" role="status">{flaggedSide === "w" ? "White" : "Black"} flagged — time expired.</p>}
+          <label className={`${label} col-span-2`}>
+            Time control
+            <select className={select} value={timeControlId} onChange={(event) => {
+              const next = TIME_CONTROLS.find((control) => control.id === event.target.value) ?? TIME_CONTROLS[4]
+              setTimeControlId(next.id)
+              setWhiteClockMs(next.initialMs)
+              setBlackClockMs(next.initialMs)
+              setClockRunning(false)
+              setFlaggedSide(null)
+            }}>
+              {(["bullet", "blitz", "rapid", "classical"] as const).map((category) => <optgroup key={category} label={category[0].toUpperCase() + category.slice(1)}>
+                {TIME_CONTROLS.filter((control) => control.category === category).map((control) => <option key={control.id} value={control.id}>{control.label}</option>)}
+              </optgroup>)}
+            </select>
+          </label>
           <label className={label}>
             Mode
             <select className={select} value={mode} onChange={(e) => { setMode(e.target.value as Mode); if (e.target.value === "black") setFlipped(true); if (e.target.value === "white") setFlipped(false) }}>
@@ -952,7 +1036,7 @@ export function KC0App() {
               onChange={(event) => setQuickMoves(event.target.checked)}
               className="size-4 accent-primary"
             />
-            Quick engine moves (≤150 ms); analysis keeps the full time limit
+            Fast MCTS move search; timed engine moves use adaptive clock budgeting
           </label>
           <label className={`${label} col-span-2`}>
             Engine backend
