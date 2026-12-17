@@ -185,13 +185,13 @@ export class Position {
     const half = Number(parts[4])
     const full = Number(parts[5])
     if (!Number.isInteger(half) || !Number.isInteger(full) || half < 0 || full < 1) throw new Error("Invalid FEN move counters")
+    if (!board.includes("K") || !board.includes("k")) throw new Error("FEN must contain both kings")
     this.board = board
     this.side = parts[1]
     this.castling = castling
     this.ep = ep
     this.halfmove = half
     this.fullmove = full
-    if (this.kingSquare("w") === null || this.kingSquare("b") === null) throw new Error("FEN must contain both kings")
     this.history = []
     this.moveStack = []
     this.capturedStack = []
