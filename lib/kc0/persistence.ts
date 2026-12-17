@@ -73,6 +73,7 @@ export interface MatchRecord {
   blackEngine: string
   engineVersion: string
   stockfishVersion?: string
+  mittensVersion?: string
   networkName?: string
   networkFingerprint?: string
   depth: number
@@ -80,19 +81,32 @@ export interface MatchRecord {
   openingIndex: number
   openingSet: "balanced" | "open-game"
   openingName: string
-  mode: "kc0-stockfish" | "stockfish-stockfish" | "kc0-kc0"
+  mode: "kc0-stockfish" | "stockfish-stockfish" | "kc0-kc0" | "kc0-mittens" | "mittens-mittens"
   kc0Color: "w" | "b" | null
   challengeSeriesId?: string
   challengeAttempt: boolean
   completed: boolean
   verified: boolean
-  searchLog: { ply: number; side: "w" | "b"; engine: "kc0" | "stockfish"; move: string; score: number; depth: number; nodes: number; ms: number }[]
+  searchLog: { ply: number; side: "w" | "b"; engine: "kc0" | "stockfish" | "mittens"; move: string; score: number; depth: number; nodes: number; ms: number }[]
   errorMessage?: string
 }
 
 const DATABASE_NAME = "kc0-v3"
 const DATABASE_VERSION = 1
 const STORE_NAMES = ["games", "mistakes", "models", "matches", "preferences"] as const
+
+type PreferenceRecord = { key: string; value: unknown }
+
+const preferenceValidators: Record<string, (value: unknown) => boolean> = {
+  "kc0-theme": (value) => typeof value === "string" && ["obsidian", "midnight-purple", "cyber-blue", "emerald", "classic-tournament", "minimal-white"].includes(value),
+  "kc0-board-theme": (value) => typeof value === "string" && ["sage", "slate", "sand"].includes(value),
+  "kc0-piece-set": (value) => typeof value === "string" && ["provided", "neo", "classic"].includes(value),
+  "kc0-sound-enabled": (value) => typeof value === "boolean",
+  "kc0-sound-volume": (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100,
+  "kc0-sound-theme": (value) => typeof value === "string" && ["soft", "classic", "arcade"].includes(value),
+  "kc0-sound-category": (value) => typeof value === "string" && ["all", "captures", "alerts"].includes(value),
+  "kc0-animations-enabled": (value) => typeof value === "boolean",
+}
 
 let databasePromise: Promise<IDBDatabase> | null = null
 
@@ -201,6 +215,7 @@ export const saveModel = (record: ModelRecord) => withStore("models", "readwrite
 export const listModels = async () => (await withStore("models", "readonly", (store) => store.getAll())) as ModelRecord[]
 export const saveMatch = (record: MatchRecord) => withStore("matches", "readwrite", (store) => store.put(record))
 export const listMatches = async () => (await withStore("matches", "readonly", (store) => store.getAll())) as MatchRecord[]
+export const listPreferences = async () => (await withStore("preferences", "readonly", (store) => store.getAll())) as PreferenceRecord[]
 
 export async function savePreference<T>(key: string, value: T): Promise<void> {
   await withStore("preferences", "readwrite", (store) => store.put({ key, value }))
@@ -212,11 +227,11 @@ export async function loadPreference<T>(key: string, fallback: T): Promise<T> {
 }
 
 export async function exportArchive(): Promise<string> {
-  const [games, mistakes, models, matches] = await Promise.all([listGames(), listMistakes(), listModels(), listMatches()])
-  return JSON.stringify({ format: "kc0-v3-archive", schemaVersion: 1, exportedAt: new Date().toISOString(), games, mistakes, models, matches }, null, 2)
+  const [games, mistakes, models, matches, preferences] = await Promise.all([listGames(), listMistakes(), listModels(), listMatches(), listPreferences()])
+  return JSON.stringify({ format: "kc0-v3-archive", schemaVersion: 1, exportedAt: new Date().toISOString(), games, mistakes, models, matches, preferences }, null, 2)
 }
 
-export async function importArchive(text: string): Promise<{ games: number; mistakes: number; models: number; matches: number }> {
+export async function importArchive(text: string): Promise<{ games: number; mistakes: number; models: number; matches: number; preferences: number }> {
   if (text.length > 25_000_000) throw new Error("Backup is larger than the 25 MB safety limit.")
   const parsed: unknown = JSON.parse(text)
   if (!parsed || typeof parsed !== "object") throw new Error("This backup is not a KC0 archive.")
@@ -226,6 +241,7 @@ export async function importArchive(text: string): Promise<{ games: number; mist
   const mistakes = Array.isArray(archive.mistakes) ? archive.mistakes as MistakeRecord[] : []
   const models = Array.isArray(archive.models) ? archive.models as ModelRecord[] : []
   const matches = Array.isArray(archive.matches) ? archive.matches as MatchRecord[] : []
+  const preferences = Array.isArray(archive.preferences) ? archive.preferences as PreferenceRecord[] : []
   for (const game of games) {
     if (!game || typeof game.id !== "string" || typeof game.initialFen !== "string" || typeof game.pgn !== "string" || !Array.isArray(game.moves)) throw new Error("Backup contains an invalid game record.")
   }
@@ -234,16 +250,25 @@ export async function importArchive(text: string): Promise<{ games: number; mist
   }
   for (const model of models) if (!model || typeof model.id !== "string" || !["stable", "experimental"].includes(model.status)) throw new Error("Backup contains an invalid model record.")
   for (const match of matches) if (!match || typeof match.id !== "string" || !["1-0", "0-1", "1/2-1/2", "*"].includes(match.result)) throw new Error("Backup contains an invalid match record.")
+  const seenPreferenceKeys = new Set<string>()
+  for (const preference of preferences) {
+    if (!preference || typeof preference.key !== "string" || seenPreferenceKeys.has(preference.key)) throw new Error("Backup contains an invalid preference record.")
+    const validateValue = Object.prototype.hasOwnProperty.call(preferenceValidators, preference.key) ? preferenceValidators[preference.key] : undefined
+    if (!validateValue || !validateValue(preference.value)) throw new Error(`Backup contains an unsupported value for preference ${preference.key}.`)
+    seenPreferenceKeys.add(preference.key)
+  }
   const db = await openDatabase()
-  const transaction = db.transaction(["games", "mistakes", "models", "matches"], "readwrite")
+  const transaction = db.transaction(["games", "mistakes", "models", "matches", "preferences"], "readwrite")
   for (const [name, rows] of [["games", games], ["mistakes", mistakes], ["models", models], ["matches", matches]] as const) {
     const store = transaction.objectStore(name)
     for (const row of rows) store.put(row)
   }
+  const preferencesStore = transaction.objectStore("preferences")
+  for (const preference of preferences) preferencesStore.put(preference)
   await new Promise<void>((resolve, reject) => {
     transaction.oncomplete = () => resolve()
     transaction.onerror = () => reject(transaction.error ?? new Error("Could not import backup."))
     transaction.onabort = () => reject(transaction.error ?? new Error("Backup import was aborted."))
   })
-  return { games: games.length, mistakes: mistakes.length, models: models.length, matches: matches.length }
+  return { games: games.length, mistakes: mistakes.length, models: models.length, matches: matches.length, preferences: preferences.length }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { challengeProgress } from "./arena"
+import { Position } from "./engine"
+import { challengeProgress, runArena } from "./arena"
 import type { MatchRecord } from "./persistence"
 
 function record(id: string, result: MatchRecord["result"], color: "w" | "b" = "w", verified = true): MatchRecord {
@@ -51,5 +52,39 @@ describe("verified challenge ledger", () => {
     const incomplete = { ...record("2", "*", "b", false), challengeSeriesId: "fixture" }
     const unrelated = { ...record("3", "1-0", "w"), challengeSeriesId: "other" }
     expect(challengeProgress([record("1", "1-0"), incomplete, unrelated]).streak).toBe(1)
+  })
+})
+
+describe("browser WASM arena routing", () => {
+  it("assigns KC0 and Mittens to the selected sides and records engine provenance", async () => {
+    const engines: string[] = []
+    const [record] = await runArena({
+      games: 1,
+      mode: "kc0-mittens",
+      challenge: false,
+      challengeStartIndex: 0,
+      challengeSeriesId: "",
+      tournamentId: "mittens-test",
+      depth: 1,
+      timeMs: 100,
+      openingSet: "open-game",
+      networkName: "",
+      networkFingerprint: "",
+      onProgress: () => undefined,
+      cancelled: () => false,
+    }, async (fen, engine) => {
+      engines.push(engine)
+      if (engine === "mittens") throw new Error("Stop after verifying the first external turn")
+      const move = new Position(fen).legalMoves()[0]
+      return { move, score: 0, line: [move], nodes: 1, ms: 1, depth: 1 }
+    })
+
+    expect(engines).toEqual(["kc0", "mittens"])
+    expect(record.mode).toBe("kc0-mittens")
+    expect(record.whiteEngine).toContain("KC0 V4.1")
+    expect(record.blackEngine).toBe("Mittens 0.8 WASM")
+    expect(record.mittensVersion).toBe("Mittens 0.8.0 · browser WASM")
+    expect(record.searchLog.map((entry) => entry.engine)).toEqual(["kc0"])
+    expect(record.verified).toBe(false)
   })
 })

@@ -7,6 +7,7 @@ import { challengeProgress, type ArenaMatchMode } from "@/lib/kc0/arena"
 import type { GameRecord, MatchRecord } from "@/lib/kc0/persistence"
 import { listMatches, saveGame, saveMatch } from "@/lib/kc0/persistence"
 import { Progression } from "@/components/kc0/progression"
+import { downloadTextFile } from "@/lib/kc0/download"
 
 const KC0_RELEASE_VERSION = "3.0.0"
 const DEFAULT_DEPTH = 5
@@ -14,6 +15,8 @@ const DEFAULT_MOVE_TIME_MS = 250
 
 type Props = {
   stockfishReady: boolean
+  mittensReady: boolean
+  onLoadMittens: () => void
   networkName: string | null
   networkFingerprint: string | null
   progress: string
@@ -24,15 +27,10 @@ type Props = {
 }
 
 function download(name: string, contents: string, type: string) {
-  const url = URL.createObjectURL(new Blob([contents], { type }))
-  const anchor = document.createElement("a")
-  anchor.href = url
-  anchor.download = name
-  anchor.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return downloadTextFile(name, contents, type)
 }
 
-export function Arena({ stockfishReady, networkName, networkFingerprint, progress, refreshKey, onRecordSaved, onRun, onStop }: Props) {
+export function Arena({ stockfishReady, mittensReady, onLoadMittens, networkName, networkFingerprint, progress, refreshKey, onRecordSaved, onRun, onStop }: Props) {
   const [matches, setMatches] = useState<MatchRecord[]>([])
   const [mode, setMode] = useState<ArenaMatchMode>("kc0-stockfish")
   const [gameCount, setGameCount] = useState(2)
@@ -57,12 +55,19 @@ export function Arena({ stockfishReady, networkName, networkFingerprint, progres
   const seriesRecords = useMemo(() => matches.filter((match) => match.challengeSeriesId === seriesId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [matches, seriesId])
   const challenge = useMemo(() => challengeProgress(seriesRecords), [seriesRecords])
 
-  const readyForMode = mode === "kc0-kc0" || (stockfishReady && !!networkFingerprint)
+  const modeNeedsMittens = mode === "kc0-mittens" || mode === "mittens-mittens"
+  const modeNeedsStockfish = mode === "kc0-stockfish" || mode === "stockfish-stockfish"
+  const readyForMode = mode === "kc0-kc0" || (modeNeedsStockfish && stockfishReady && !!networkFingerprint) || (modeNeedsMittens && mittensReady)
 
   const start = async (challengeRun: boolean) => {
     if (running) return
     if (challengeRun && (!stockfishReady || !networkFingerprint)) {
       setMessage("Load a compatible Stockfish .nnue network before starting the five-win challenge.")
+      return
+    }
+    if (!challengeRun && modeNeedsMittens && !mittensReady) {
+      setMessage("Load Mittens browser WASM before starting this match.")
+      onLoadMittens()
       return
     }
     setRunning(true)
@@ -93,7 +98,7 @@ export function Arena({ stockfishReady, networkName, networkFingerprint, progres
             pgn: record.pgn,
             white: record.whiteEngine,
             black: record.blackEngine,
-            engineVersion: `${record.engineVersion} · ${record.stockfishVersion ?? ""} · ${record.networkFingerprint ? `SHA-256 ${record.networkFingerprint}` : ""}`,
+            engineVersion: `${record.engineVersion} · ${record.stockfishVersion ?? record.mittensVersion ?? ""} · ${record.networkFingerprint ? `SHA-256 ${record.networkFingerprint}` : ""}`,
             reviewStatus: "pending-reference",
             source: "arena",
             reviewPlies,
@@ -114,7 +119,7 @@ export function Arena({ stockfishReady, networkName, networkFingerprint, progres
   }
 
   const verified = matches.filter((match) => match.verified && match.completed)
-  const overallKc0 = verified.filter((match) => match.mode === "kc0-stockfish" && match.kc0Color).reduce((summary, match) => {
+  const overallKc0 = verified.filter((match) => (match.mode === "kc0-stockfish" || match.mode === "kc0-mittens") && match.kc0Color).reduce((summary, match) => {
     if (match.result === "1/2-1/2") summary.draw++
     else if (match.result !== "*") {
       const whiteWon = match.result === "1-0"
@@ -124,18 +129,30 @@ export function Arena({ stockfishReady, networkName, networkFingerprint, progres
     return summary
   }, { win: 0, draw: 0, loss: 0 })
 
-  const exportPgn = (record: MatchRecord) => download(`kc0-${record.id}.pgn`, record.pgn, "application/x-chess-pgn")
-  const exportFen = (record: MatchRecord) => {
-    const position = new Position(record.initialFen)
-    for (const move of record.moves) position.push(move)
-    download(`kc0-${record.id}.fen`, `${position.fen()}\n`, "text/plain")
+  const exportPgn = async (record: MatchRecord) => {
+    try {
+      await download(`kc0-${record.id}.pgn`, record.pgn, "application/x-chess-pgn")
+      setMessage("PGN ready to save or share.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not export this PGN.")
+    }
+  }
+  const exportFen = async (record: MatchRecord) => {
+    try {
+      const position = new Position(record.initialFen)
+      for (const move of record.moves) position.push(move)
+      await download(`kc0-${record.id}.fen`, `${position.fen()}\n`, "text/plain")
+      setMessage("FEN ready to save or share.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not export this FEN.")
+    }
   }
 
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/80 p-4" aria-labelledby="arena-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-primary">KC0 V3 / arena</p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-primary">KC0 V4.1 / arena</p>
           <h2 id="arena-title" className="mt-1 text-base font-semibold">Verified match arena</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Real worker searches only. Moves are validated before being applied; partial or illegal games are retained but excluded from verified results.</p>
         </div>
@@ -146,21 +163,22 @@ export function Arena({ stockfishReady, networkName, networkFingerprint, progres
         <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">Match format
           <select className="h-10 rounded-md border border-input bg-background px-2 text-sm text-foreground" value={mode} onChange={(event) => setMode(event.target.value as ArenaMatchMode)} disabled={running}>
             <optgroup label="Kao (KC0) vs engine">
-              <option value="kc0-stockfish">Kao (KC0 V3) vs Stockfish 19 · ready</option>
-              <option value="kc0-lc0" disabled>Kao vs Lc0 · integration pending</option>
+              <option value="kc0-stockfish">Kao (KC0 V4.1) vs Stockfish 19 · WASM</option>
+              <option value="kc0-mittens">Kao (KC0 V4.1) vs Mittens 0.8 · browser WASM</option>
+              <option value="kc0-lc0" disabled>Kao vs Lc0 · browser build unavailable</option>
               <option value="kc0-berserk" disabled>Kao vs Berserk · integration pending</option>
               <option value="kc0-ethereal" disabled>Kao vs Ethereal · integration pending</option>
               <option value="kc0-rubichess" disabled>Kao vs RubiChess · integration pending</option>
               <option value="kc0-koivisto" disabled>Kao vs Koivisto · integration pending</option>
-              <option value="kc0-community-mittens" disabled>Kao vs Community Mittens · integration pending</option>
               <option value="kc0-torch" disabled>Kao vs Torch · not integrated</option>
             </optgroup>
             <optgroup label="Other tests">
               <option value="stockfish-stockfish">Stockfish 19 vs Stockfish 19</option>
-              <option value="kc0-kc0">Kao (KC0 V3) vs Kao (KC0 V3)</option>
+              <option value="mittens-mittens">Mittens 0.8 vs Mittens 0.8</option>
+              <option value="kc0-kc0">Kao (KC0 V4.1) vs Kao (KC0 V4.1)</option>
             </optgroup>
           </select>
-          <p className="text-xs leading-relaxed text-muted-foreground">Stockfish is playable now. Other named matchups are shown for clarity but stay disabled until their compatible engine runtimes and uploaded files are supported.</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">Stockfish requires a compatible network; Mittens runs from its embedded browser WASM bundle. Other listed engines remain disabled until a verified runtime is available.</p>
         </label>
         <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">Tournament games
           <select className="h-10 rounded-md border border-input bg-background px-2 text-sm text-foreground" value={gameCount} onChange={(event) => setGameCount(Number(event.target.value))} disabled={running}>
@@ -185,12 +203,16 @@ export function Arena({ stockfishReady, networkName, networkFingerprint, progres
           </select>
         </label>
       </div>
+      {modeNeedsMittens && !mittensReady && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 p-3">
+        <p className="text-xs leading-relaxed text-muted-foreground">Mittens loads its embedded neural network in a browser worker and becomes selectable after a legal-move probe.</p>
+        <Button className="h-9" variant="outline" onClick={onLoadMittens} disabled={running}>Load Mittens WASM</Button>
+      </div>}
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Button className="h-11" onClick={() => void start(false)} disabled={running || !readyForMode}>{running ? "Tournament running…" : "Start tournament"}</Button>
         <Button className="h-11" variant="secondary" onClick={() => void start(true)} disabled={running || !stockfishReady || !networkFingerprint}>Play next five-win challenge</Button>
       </div>
-      {(!stockfishReady || !networkFingerprint) && <p className="text-xs leading-relaxed text-muted-foreground">Stockfish modes remain disabled until the real WASM runtime is ready and its loaded network SHA-256 fingerprint is available. Load it in Neural Lab. No mock opponent or result is used.</p>}
+      {modeNeedsStockfish && (!stockfishReady || !networkFingerprint) && <p className="text-xs leading-relaxed text-muted-foreground">Stockfish modes require its real WASM runtime and a loaded network fingerprint. Load the network in Neural Lab; no mock engine or result is used.</p>}
 
       <div className="rounded-lg border border-border/70 bg-background/60 p-3">
         <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KC0 Stockfish Dominance</h3><span className="font-mono text-sm">{Math.min(challenge.streak, 5)} / 5</span></div>
@@ -222,11 +244,11 @@ export function Arena({ stockfishReady, networkName, networkFingerprint, progres
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">{match.whiteEngine} vs {match.blackEngine} · {match.result} · {match.openingName}</p>
               <p className="mt-1 text-muted-foreground">{new Date(match.createdAt).toLocaleString()} · {match.moves.length} plies · {match.verified ? "verified terminal game" : match.errorMessage ?? "incomplete / unverified"}</p>
-              <p className="mt-1 truncate text-muted-foreground">{match.networkName ? `${match.stockfishVersion ?? "Stockfish 19"} · ${match.networkName} · ${match.networkFingerprint?.slice(0, 12)} · ` : ""}depth {match.depth} · {match.timeMs} ms/move</p>
+              <p className="mt-1 truncate text-muted-foreground">{match.networkName ? `${match.stockfishVersion ?? "Stockfish 19"} · ${match.networkName} · ${match.networkFingerprint?.slice(0, 12)} · ` : match.mittensVersion ? `${match.mittensVersion} · ` : ""}depth {match.depth} · {match.timeMs} ms/move</p>
             </div>
             <div className="flex gap-2"><Button className="h-8" variant="outline" onClick={() => exportPgn(match)}>PGN</Button><Button className="h-8" variant="outline" onClick={() => exportFen(match)}>Final FEN</Button></div>
           </li>)}
-        </ul> : <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">No matches recorded yet. Load Stockfish&apos;s network in Neural Lab, then start a tournament or challenge game.</p>}
+        </ul> : <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">No matches recorded yet. Select Stockfish with a loaded network, or select Mittens and load its browser WASM, then start a tournament.</p>}
       </div>
       <p className="text-xs leading-relaxed text-muted-foreground">Stockfish-versus-Stockfish and same-build KC0-versus-KC0 are plumbing checks, not KC0 strength evidence. The five-win challenge only counts completed, legal KC0-vs-Stockfish games from this exact network/configuration series.</p>
     </section>

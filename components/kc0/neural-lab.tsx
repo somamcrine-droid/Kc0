@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts"
-import { Position, SearchEngine } from "@/lib/kc0/engine"
+import { Position, SearchEngine, type SearchStats } from "@/lib/kc0/engine"
 import { createNnueModel, evaluateNnueSamples, evaluateNnueWhite, samplesFromPgn, trainNnue, validateNnueModel, type NnueModel, type NnueSample, type TrainingMetrics } from "@/lib/kc0/nnue"
 import { readStockfishNetwork } from "@/lib/kc0/stockfish"
 import { listModels, loadPreference, saveModel, savePreference, type ModelRecord } from "@/lib/kc0/persistence"
+import { downloadTextFile } from "@/lib/kc0/download"
 
 type LabTab = "neural" | "gpu" | "strength"
 type Props = {
@@ -20,9 +21,11 @@ type Props = {
   onTests: () => void
   onBenchmark: () => void
   report: string
+  searchStats: SearchStats | null
+  searchPv: string
 }
 
-export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockfishStatus, stockfishNetworkName, stockfishMetadata, onTests, onBenchmark, report }: Props) {
+export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockfishStatus, stockfishNetworkName, stockfishMetadata, onTests, onBenchmark, report, searchStats, searchPv }: Props) {
   const [tab, setTab] = useState<LabTab>("neural")
   const [model, setModel] = useState<NnueModel>(() => createNnueModel())
   const [stableModel, setStableModel] = useState<NnueModel | null>(null)
@@ -106,15 +109,13 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
     }
   }
 
-  const downloadModel = () => {
-    const blob = new Blob([JSON.stringify(model)], { type: "application/json" })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement("a")
-    anchor.href = url
-    anchor.download = `kc0-nnue-v${model.version}.json`
-    anchor.click()
-    URL.revokeObjectURL(url)
-    setMessage("Versioned model file exported.")
+  const downloadModel = async () => {
+    try {
+      await downloadTextFile(`kc0-nnue-v${model.version}.json`, JSON.stringify(model), "application/json")
+      setMessage("Versioned model file exported.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not export this model.")
+    }
   }
 
   const loadModel = async (file?: File) => {
@@ -279,9 +280,26 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
             <li className="flex justify-between gap-2"><span>Stockfish 19 WASM</span><span className="text-right text-muted-foreground">{stockfishStatus === "ready" ? "UCI ready" : "Bundled · needs compatible .nnue"}</span></li>
             <li className="flex justify-between gap-2"><span>Lc0</span><span className="text-right text-muted-foreground">Not integrated · executable + weights required</span></li>
             <li className="flex justify-between gap-2"><span>Berserk, Ethereal, RubiChess, Koivisto</span><span className="text-right text-muted-foreground">Not integrated · native UCI runner required</span></li>
-            <li className="flex justify-between gap-2"><span>Community Mittens</span><span className="text-right text-muted-foreground">Not integrated · distinct from Chess.com Mittens</span></li>
+            <li className="flex justify-between gap-2"><span>Mittens 0.8</span><span className="text-right text-muted-foreground">Optional browser WASM engine · embedded NNUE</span></li>
             <li className="flex justify-between gap-2"><span>Torch</span><span className="text-right text-muted-foreground">Excluded · no authorized standalone integration</span></li>
           </ul>
+        </div>
+        <div className="flex flex-col gap-2 rounded-md border border-border p-3">
+          <div><h3 className="text-sm font-semibold">KC0 V4.1 live search</h3><p className="text-xs leading-relaxed text-muted-foreground">Measured from the latest completed KC0 alpha-beta search; external engine counters are not inferred.</p></div>
+          {searchStats ? <>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+              <dt className="text-muted-foreground">Completed depth</dt><dd>{searchStats.depth} / selective {searchStats.seldepth}</dd>
+              <dt className="text-muted-foreground">Nodes · NPS</dt><dd>{searchStats.nodes.toLocaleString()} · {searchStats.nps.toLocaleString()}</dd>
+              <dt className="text-muted-foreground">Search time</dt><dd>{(searchStats.ms / 1000).toFixed(2)}s</dd>
+              <dt className="text-muted-foreground">TT hits · entries</dt><dd>{searchStats.ttHits.toLocaleString()} · {searchStats.hashEntries.toLocaleString()}</dd>
+              <dt className="text-muted-foreground">TT cutoffs · evictions</dt><dd>{searchStats.ttCutoffs.toLocaleString()} · {searchStats.ttEvictions.toLocaleString()}</dd>
+              <dt className="text-muted-foreground">Aspiration retries</dt><dd>{searchStats.aspirationResearches.toLocaleString()}</dd>
+              <dt className="text-muted-foreground">LMR reductions</dt><dd>{searchStats.lmrReductions.toLocaleString()}</dd>
+              <dt className="text-muted-foreground">SEE prunes</dt><dd>{searchStats.seePrunes.toLocaleString()}</dd>
+              <dt className="text-muted-foreground">Verification searches · total NMP cutoffs</dt><dd>{searchStats.nullMoveVerifications.toLocaleString()} · {searchStats.nullMovePrunes.toLocaleString()}</dd>
+            </dl>
+            <p className="break-words font-mono text-xs leading-relaxed text-muted-foreground">PV · {searchPv || "—"}</p>
+          </> : <p className="text-xs leading-relaxed text-muted-foreground">Unavailable until KC0 alpha-beta completes a search. Neural confidence and hybrid weights are not calibrated, so they are not reported as real metrics.</p>}
         </div>
         <dl className="grid grid-cols-2 gap-2 text-sm">
           <div className="rounded-md bg-muted p-2"><dt className="text-xs text-muted-foreground">Training positions</dt><dd className="font-mono">{model.trainedExamples.toLocaleString()}</dd></div>

@@ -5,7 +5,10 @@
 
 # next.js
 /.next/
+/.next-capacitor/
 /out/
+/www/
+/public/workers/kc0-worker.js
 
 # production
 /build

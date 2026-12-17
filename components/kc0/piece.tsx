@@ -1,9 +1,10 @@
+import { memo } from "react"
 import { cn } from "@/lib/utils"
 
 type PieceKind = "k" | "q" | "r" | "b" | "n" | "p"
 type PieceSet = "neo" | "classic" | "provided"
 
-export function ChessPiece({
+export const ChessPiece = memo(function ChessPiece({
   kind,
   color,
   pieceSet = "neo",
@@ -22,4 +23,4 @@ export function ChessPiece({
       className={cn("block size-full object-contain", className)}
     />
   )
-}
+})
