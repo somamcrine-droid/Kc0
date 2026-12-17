@@ -11,6 +11,7 @@ import {
 import type { WorkerRequest, WorkerResponse } from "@/lib/kc0/worker"
 import { NeuralLab } from "@/components/kc0/neural-lab"
 import { MistakeReview } from "@/components/kc0/mistake-review"
+import { OpponentProfilePanel } from "@/components/kc0/opponent-profile"
 import { PositionalAnalysisPanel } from "@/components/kc0/positional-analysis"
 import { analyzePosition } from "@/lib/kc0/positional"
 import { Arena } from "@/components/kc0/arena"
@@ -1175,6 +1176,7 @@ export function KC0App() {
 
         <Arena stockfishReady={stockfishStatus === "ready"} mittensReady={mittensStatus === "ready"} onLoadMittens={loadMittensEngine} networkName={stockfishNetworkName} networkFingerprint={stockfishNetworkFingerprint} progress={message} refreshKey={reviewRevision} onRecordSaved={() => setReviewRevision((revision) => revision + 1)} onRun={runArenaTournament} onStop={stopArena} />
         <MistakeReview onAnalyzeGame={analyzeGame} stockfishReady={stockfishStatus === "ready" && !!stockfishNetworkFingerprint} refreshKey={reviewRevision} />
+        <OpponentProfilePanel refreshKey={reviewRevision} />
         <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
           <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Diagnostics</h2>
           <div className="grid grid-cols-2 gap-2">
