@@ -1243,6 +1243,10 @@ export function KC0App() {
         </p>
       </aside>
       </div>
+      <footer className="mx-auto mt-8 flex w-full max-w-6xl flex-wrap justify-center gap-x-5 gap-y-2 border-t border-border py-5 text-sm text-muted-foreground">
+        <a className="underline underline-offset-4 hover:text-foreground" href="/support">Support</a>
+        <a className="underline underline-offset-4 hover:text-foreground" href="/privacy">Privacy policy</a>
+      </footer>
     </main>
   )
 }

@@ -8,15 +8,23 @@ const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'Kao AI | KC0 Chess Engine Lab',
-  applicationName: 'Kao AI',
+  title: 'KC0 | Chess Engine Lab',
+  applicationName: 'KC0',
+  metadataBase: new URL('https://tonkao.xyz'),
   appleWebApp: {
     capable: true,
     title: 'Kao AI',
     statusBarStyle: 'black-translucent',
   },
-  description: 'KC0 V6.1 explores dynamic piece activity, pawn structure, outposts, king safety, coordination, positional evaluation, and searched candidate chess lines in the browser.',
-  keywords: ['KC0 V6.1', 'KC0 chess engine', 'positional chess evaluation', 'browser chess analysis', 'chess engine candidate lines'],
+  description: 'KC0 is a browser-based chess engine lab for playing, analysis, and game review. Read support information and the privacy policy.',
+  keywords: ['KC0 chess engine', 'browser chess analysis', 'chess engine support', 'KC0 privacy policy'],
+  alternates: {
+    canonical: 'https://tonkao.xyz',
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
   openGraph: {
     title: 'KC0 V6.1 | Positional Chess Engine Lab',
     description: 'Explore KC0, a browser-based chess engine developed by Tonkao. Play, analyze positions, review games, and experiment with chess engine evaluation.',
