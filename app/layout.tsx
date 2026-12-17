@@ -53,7 +53,7 @@ export default function RootLayout({
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
         <CapacitorAppBootstrap />
         {children}
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+        {process.env.NODE_ENV === 'production' && process.env.CAPACITOR_BUILD !== 'true' && <Analytics />}
       </body>
     </html>
   )

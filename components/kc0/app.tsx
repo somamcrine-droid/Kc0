@@ -53,6 +53,7 @@ export function KC0App() {
   const [quickMoves, setQuickMoves] = useState(true)
   const [evaluationMode, setEvaluationMode] = useState<EvaluationMode>("classical")
   const [engineBackend, setEngineBackend] = useState<"kc0" | "stockfish" | "mittens">("kc0")
+  const [workerStatus, setWorkerStatus] = useState<"loading" | "ready" | "error">("loading")
   const engineBackendRef = useRef<"kc0" | "stockfish" | "mittens">("kc0")
   const [stockfishStatus, setStockfishStatus] = useState<"idle" | "loading" | "ready" | "error">("idle")
   const [mittensStatus, setMittensStatus] = useState<"idle" | "loading" | "ready" | "error">("idle")
@@ -165,12 +166,44 @@ export function KC0App() {
   const stockfishNetworkRef = useRef<ArrayBuffer | null>(null)
 
   const createWorker = useCallback((network?: ArrayBuffer, initializeMittens = false) => {
-    const worker = new Worker(new URL("../../lib/kc0/worker.ts", import.meta.url), { type: "module" })
+    setWorkerStatus("loading")
+    let worker: Worker
+    try {
+      worker = new Worker("/workers/kc0-worker.js", { type: "module" })
+    } catch (error) {
+      setWorkerStatus("error")
+      setMessage(error instanceof Error ? `KC0 engine worker could not start: ${error.message}` : "KC0 engine worker could not start.")
+      return null
+    }
+    const failWorker = (reason: string) => {
+      worker.terminate()
+      if (workerRef.current === worker) workerRef.current = null
+      setWorkerStatus("error")
+      setStockfishStatus("error")
+      setMittensStatus("error")
+      for (const [id, handler] of handlers.current) handler({ id, type: "error", message: reason })
+      handlers.current.clear()
+      setBusy(null)
+      setMessage(reason)
+    }
+    worker.onerror = (event) => failWorker(event.message || "KC0 engine worker crashed during initialization or search.")
+    worker.onmessageerror = () => failWorker("KC0 engine worker sent a message that the app could not read.")
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      if (event.data.type === "worker-status") {
+        if (event.data.status === "error") failWorker(event.data.message ?? "KC0 engine worker could not initialize.")
+        else setWorkerStatus("ready")
+        return
+      }
       if (event.data.type === "mittens-status") {
         setMittensStatus(event.data.status)
-        if (event.data.status === "error") setMessage(event.data.message ?? "Mittens browser WASM could not load.")
-        else if (event.data.status === "ready") setMessage("")
+        if (event.data.status === "error") {
+          const reason = event.data.message ?? "Mittens browser WASM could not load."
+          if (engineBackendRef.current === "mittens") {
+            engineBackendRef.current = "kc0"
+            setEngineBackend("kc0")
+            setMessage(`${reason} KC0 is active as the fallback.`)
+          } else setMessage(reason)
+        } else if (event.data.status === "ready") setMessage("")
         return
       }
       if (event.data.type === "stockfish-metadata") {
@@ -180,7 +213,13 @@ export function KC0App() {
       if (event.data.type === "stockfish-status") {
         setStockfishStatus(event.data.status)
         if (event.data.status === "error") {
-          setMessage(event.data.message ?? "Stockfish could not load this network.")
+          const reason = event.data.message ?? "Stockfish could not load this network."
+          if (engineBackendRef.current === "stockfish") {
+            engineBackendRef.current = "kc0"
+            setEngineBackend("kc0")
+            setInfo(null)
+            setMessage(`${reason} KC0 is active as the fallback.`)
+          } else setMessage(reason)
           handlers.current.get(event.data.id)?.(event.data)
         } else if (event.data.status === "ready") setMessage("")
         return
@@ -371,6 +410,11 @@ export function KC0App() {
   const request = useCallback((req: Req, onInfo?: (r: WorkerResponse) => void) => {
     return new Promise<WorkerResponse>((resolve) => {
       const id = nextId.current++
+      const worker = workerRef.current
+      if (!worker) {
+        resolve({ id, type: "error", message: "KC0 engine worker is unavailable. Reload the app and try again." })
+        return
+      }
       activeId.current = id
       handlers.current.set(id, (r) => {
         if (r.type === "info") onInfo?.(r)
@@ -379,7 +423,7 @@ export function KC0App() {
           resolve(r)
         }
       })
-      workerRef.current?.postMessage({ ...req, id } as WorkerRequest)
+      worker.postMessage({ ...req, id } as WorkerRequest)
     })
   }, [])
 
@@ -785,18 +829,24 @@ export function KC0App() {
   const opening = openingName(sanList)
   const barPct = Math.max(2, Math.min(98, 50 + 50 * Math.tanh((info?.score ?? staticEval) / 600)))
   const selectedEngineName = engineBackend === "stockfish" ? "Stockfish 19" : engineBackend === "mittens" ? "Mittens" : "KC0"
-  const engineStatusTitle = busy
-    ? `${selectedEngineName} searching`
+  const engineStatusTitle = workerStatus === "error"
+    ? "Engine worker unavailable"
+    : workerStatus === "loading"
+      ? "Engine worker loading"
+      : busy
+        ? `${selectedEngineName} searching`
+        : engineBackend === "stockfish"
+          ? stockfishStatus === "ready" ? "Stockfish ready" : stockfishStatus === "loading" ? "Stockfish loading" : "Stockfish unavailable"
+          : engineBackend === "mittens"
+            ? mittensStatus === "ready" ? "Mittens ready" : mittensStatus === "loading" ? "Mittens loading" : mittensStatus === "error" ? "Mittens unavailable" : "Mittens not loaded"
+            : "KC0 ready"
+  const engineStatusDetail = workerStatus !== "ready"
+    ? workerStatus === "error" ? "The engine worker failed to initialize. Reload the app to retry." : "Initializing the KC0 engine worker…"
     : engineBackend === "stockfish"
-      ? stockfishStatus === "ready" ? "Stockfish ready" : stockfishStatus === "loading" ? "Stockfish loading" : "Stockfish unavailable"
+      ? stockfishNetworkName ? `${stockfishNetworkName} · browser WASM` : "Load a .nnue network to enable Stockfish"
       : engineBackend === "mittens"
-        ? mittensStatus === "ready" ? "Mittens ready" : mittensStatus === "loading" ? "Mittens loading" : mittensStatus === "error" ? "Mittens unavailable" : "Mittens not loaded"
-        : "Engine ready"
-  const engineStatusDetail = engineBackend === "stockfish"
-    ? stockfishNetworkName ? `${stockfishNetworkName} · browser WASM` : "Load a .nnue network to enable Stockfish"
-    : engineBackend === "mittens"
-      ? "Mittens 0.8.0 · embedded NNUE · browser WASM"
-      : nnueModel ? `KC0 NNUE v${nnueModel.version} loaded` : "KC0 classical evaluator · NNUE optional"
+        ? "Mittens 0.8.0 · embedded NNUE · browser WASM"
+        : nnueModel ? `KC0 NNUE v${nnueModel.version} loaded` : "KC0 classical evaluator · NNUE optional"
 
   const select = "h-11 w-full rounded-md border border-input bg-card px-2 text-base text-card-foreground"
   const label = "flex flex-col gap-1 text-xs font-medium text-muted-foreground"
@@ -1042,7 +1092,7 @@ export function KC0App() {
           </label>
           <label className={`${label} col-span-2`}>
             Engine backend
-            <select className={select} value={engineBackend} onChange={(event) => {
+            <select className={select} value={engineBackend} disabled={workerStatus !== "ready"} onChange={(event) => {
               const backend = event.target.value as "kc0" | "stockfish" | "mittens"
               engineBackendRef.current = backend
               setEngineBackend(backend)

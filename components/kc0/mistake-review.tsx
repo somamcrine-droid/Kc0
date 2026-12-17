@@ -78,7 +78,7 @@ export function MistakeReview({ onAnalyzeGame, stockfishReady, refreshKey = 0 }:
       if (file.size > 25_000_000) throw new Error("Backup is larger than the 25 MB safety limit.")
       const counts = await importArchive(await file.text())
       await refresh()
-      setMessage(`Imported ${counts.games} games, ${counts.mistakes} mistakes, ${counts.models} models and ${counts.matches} matches.`)
+      setMessage(`Imported ${counts.games} games, ${counts.mistakes} mistakes, ${counts.models} models, ${counts.matches} matches and ${counts.preferences} preferences.`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not import this archive.")
     } finally {

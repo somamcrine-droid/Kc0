@@ -2,9 +2,9 @@ import type { CapacitorConfig } from '@capacitor/cli'
 import { KeyboardResize, KeyboardStyle } from '@capacitor/keyboard'
 
 const config: CapacitorConfig = {
-  appId: 'com.example.kaoai',
-  appName: 'Kao AI',
-  webDir: '.next-capacitor',
+  appId: 'com.tonkao.kc0',
+  appName: 'KC0',
+  webDir: 'www',
   backgroundColor: '#111615',
   plugins: {
     Keyboard: {

@@ -15,6 +15,7 @@ export type WorkerRequest =
 export type WorkerResponse =
   | { id: number; type: "info"; depth: number; score: number; nodes: number; line: Move[]; seldepth?: number; nps?: number; stats?: SearchStats }
   | { id: number; type: "done"; move: Move | null; score: number; line: Move[]; nodes: number; ms: number; seldepth?: number; nps?: number; stats?: SearchStats }
+  | { id: number; type: "worker-status"; status: "ready" | "error"; message?: string }
   | { id: number; type: "stockfish-status"; status: "loading" | "ready" | "error"; message?: string }
   | { id: number; type: "mittens-status"; status: "loading" | "ready" | "error"; message?: string }
   | { id: number; type: "stockfish-metadata"; engineName: string | null; author: string | null; options: UciOption[]; resourceSettings: string[] }
@@ -261,4 +262,15 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   } catch (error) {
     post({ id: request.id, type: "error", message: error instanceof Error ? error.message : String(error) })
   }
+}
+
+post({ id: 0, type: "worker-status", status: "ready" })
+
+if (!self.crossOriginIsolated || typeof SharedArrayBuffer === "undefined") {
+  post({
+    id: 0,
+    type: "stockfish-status",
+    status: "error",
+    message: "Stockfish 19's threaded WASM build requires cross-origin isolation and SharedArrayBuffer. KC0 and Mittens remain available in this app container.",
+  })
 }
