@@ -1,4 +1,5 @@
 import { Analytics } from '@vercel/analytics/next'
+import { CapacitorAppBootstrap } from '@/components/kc0/capacitor-app-bootstrap'
 import type { Metadata, Viewport } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
 import './globals.css'
@@ -7,8 +8,13 @@ const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'KC0 V6.1 | Positional Chess Engine Lab',
-  applicationName: 'kaochesszero0',
+  title: 'Kao AI | KC0 Chess Engine Lab',
+  applicationName: 'Kao AI',
+  appleWebApp: {
+    capable: true,
+    title: 'Kao AI',
+    statusBarStyle: 'black-translucent',
+  },
   description: 'KC0 V6.1 explores dynamic piece activity, pawn structure, outposts, king safety, coordination, positional evaluation, and searched candidate chess lines in the browser.',
   keywords: ['KC0 V6.1', 'KC0 chess engine', 'positional chess evaluation', 'browser chess analysis', 'chess engine candidate lines'],
   openGraph: {
@@ -32,7 +38,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
+  viewportFit: 'cover',
   colorScheme: 'dark light',
   themeColor: '#111615',
 }
@@ -45,6 +51,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="bg-background">
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+        <CapacitorAppBootstrap />
         {children}
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>

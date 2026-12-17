@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { MistakeCategory, MistakeRecord, GameRecord, exportArchive, importArchive, listGames, listMistakes, saveGame } from "@/lib/kc0/persistence"
 import { moveUci } from "@/lib/kc0/engine"
+import { downloadTextFile } from "@/lib/kc0/download"
 
 const categories: MistakeCategory[] = [
   "Tactical mistakes", "Positional mistakes", "Calculation mistakes", "King safety mistakes",
@@ -64,13 +65,8 @@ export function MistakeReview({ onAnalyzeGame, stockfishReady, refreshKey = 0 }:
   const downloadArchive = async () => {
     try {
       const contents = await exportArchive()
-      const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }))
-      const anchor = document.createElement("a")
-      anchor.href = url
-      anchor.download = `kc0-v3-backup-${new Date().toISOString().slice(0, 10)}.json`
-      anchor.click()
-      URL.revokeObjectURL(url)
-      setMessage("KC0 archive downloaded. Keep a copy to protect this device-local data.")
+      await downloadTextFile(`kc0-v3-backup-${new Date().toISOString().slice(0, 10)}.json`, contents, "application/json")
+      setMessage("KC0 archive exported. Save a copy to protect this device-local data.")
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not export the KC0 archive.")
     }
@@ -118,7 +114,7 @@ export function MistakeReview({ onAnalyzeGame, stockfishReady, refreshKey = 0 }:
         </ul>
       </div>}
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_220px]">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">Search mistakes
           <input className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search explanation, FEN, category…" />
         </label>

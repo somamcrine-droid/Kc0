@@ -317,5 +317,35 @@ html[data-animations="off"] .board-capture-pulse::after {
   body {
     @apply bg-background text-foreground font-sans;
     min-height: 100vh;
+    min-height: 100dvh;
   }
+}
+
+html.capacitor-native,
+html.capacitor-native body {
+  min-height: 100dvh;
+  overscroll-behavior-y: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+html.capacitor-native main {
+  padding-top: calc(1.25rem + env(safe-area-inset-top));
+  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
+  scroll-padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
+html.capacitor-native input,
+html.capacitor-native select,
+html.capacitor-native textarea {
+  font-size: 16px;
+  scroll-margin-block: 1rem;
+}
+
+html.capacitor-native [class*="overflow-auto"],
+html.capacitor-native [class*="overflow-y-auto"] {
+  -webkit-overflow-scrolling: touch;
+}
+
+html.capacitor-keyboard-open body {
+  scroll-padding-bottom: 1rem;
 }

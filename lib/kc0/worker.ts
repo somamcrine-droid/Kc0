@@ -126,6 +126,10 @@ async function loadStockfish(request: Extract<WorkerRequest, { type: "stockfish-
   stockfishOptions = []
   post({ id: request.id, type: "stockfish-status", status: "loading" })
   try {
+    if (!self.crossOriginIsolated || typeof SharedArrayBuffer === "undefined") {
+      failStockfish("Stockfish 19's threaded WASM build requires cross-origin isolation and SharedArrayBuffer. Use KC0 or Mittens in this app container.")
+      return
+    }
     const moduleUrl = new URL("/stockfish/sf_19_smallnet.js", self.location.origin).href
     const module = await import(/* webpackIgnore: true */ moduleUrl) as { default: (options: Partial<StockfishInstance>) => Promise<StockfishInstance> }
     stockfish = await module.default({ listen: onStockfishOutput, onError: failStockfish })

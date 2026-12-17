@@ -22,6 +22,7 @@ import type { EvaluationMode } from "@/lib/kc0/engine"
 import type { NnueModel } from "@/lib/kc0/nnue"
 import type { UciOption } from "@/lib/kc0/uci"
 import { allocateMoveTime, formatClock, TIME_CONTROLS } from "@/lib/kc0/time-control"
+import { downloadTextFile } from "@/lib/kc0/download"
 
 type Mode = "white" | "black" | "two" | "self"
 type Algo = "alphabeta" | "mcts"
@@ -752,15 +753,15 @@ export function KC0App() {
     cancel()
   }, [cancel])
 
-  const downloadPgn = () => {
+  const downloadPgn = async () => {
     const text = exportPgn(startFen, moves, result ?? "*")
     setPgnText(text)
-    const url = URL.createObjectURL(new Blob([text], { type: "application/x-chess-pgn" }))
-    const a = document.createElement("a")
-    a.href = url
-    a.download = "kaochesszero-game.pgn"
-    a.click()
-    URL.revokeObjectURL(url)
+    try {
+      await downloadTextFile("kaochesszero-game.pgn", text, "application/x-chess-pgn")
+      setMessage("PGN exported.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not export this PGN.")
+    }
   }
 
   const runTests = async () => {
@@ -889,7 +890,7 @@ export function KC0App() {
             {busy ? (busy === "analyze" ? "Analyzing…" : "Engine thinking…") : `Eval ${formatScore(info?.score ?? staticEval)}`}
           </span>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-7">
           <Button className="h-11" onClick={() => reset()}>New</Button>
           <Button className="h-11" variant="secondary" onClick={undo} disabled={!moves.length}>Undo</Button>
           <Button className="h-11" variant="secondary" onClick={() => setFlipped((f) => !f)}>Flip</Button>

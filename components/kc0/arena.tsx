@@ -7,6 +7,7 @@ import { challengeProgress, type ArenaMatchMode } from "@/lib/kc0/arena"
 import type { GameRecord, MatchRecord } from "@/lib/kc0/persistence"
 import { listMatches, saveGame, saveMatch } from "@/lib/kc0/persistence"
 import { Progression } from "@/components/kc0/progression"
+import { downloadTextFile } from "@/lib/kc0/download"
 
 const KC0_RELEASE_VERSION = "3.0.0"
 const DEFAULT_DEPTH = 5
@@ -26,12 +27,7 @@ type Props = {
 }
 
 function download(name: string, contents: string, type: string) {
-  const url = URL.createObjectURL(new Blob([contents], { type }))
-  const anchor = document.createElement("a")
-  anchor.href = url
-  anchor.download = name
-  anchor.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return downloadTextFile(name, contents, type)
 }
 
 export function Arena({ stockfishReady, mittensReady, onLoadMittens, networkName, networkFingerprint, progress, refreshKey, onRecordSaved, onRun, onStop }: Props) {
@@ -133,11 +129,23 @@ export function Arena({ stockfishReady, mittensReady, onLoadMittens, networkName
     return summary
   }, { win: 0, draw: 0, loss: 0 })
 
-  const exportPgn = (record: MatchRecord) => download(`kc0-${record.id}.pgn`, record.pgn, "application/x-chess-pgn")
-  const exportFen = (record: MatchRecord) => {
-    const position = new Position(record.initialFen)
-    for (const move of record.moves) position.push(move)
-    download(`kc0-${record.id}.fen`, `${position.fen()}\n`, "text/plain")
+  const exportPgn = async (record: MatchRecord) => {
+    try {
+      await download(`kc0-${record.id}.pgn`, record.pgn, "application/x-chess-pgn")
+      setMessage("PGN ready to save or share.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not export this PGN.")
+    }
+  }
+  const exportFen = async (record: MatchRecord) => {
+    try {
+      const position = new Position(record.initialFen)
+      for (const move of record.moves) position.push(move)
+      await download(`kc0-${record.id}.fen`, `${position.fen()}\n`, "text/plain")
+      setMessage("FEN ready to save or share.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not export this FEN.")
+    }
   }
 
   return (

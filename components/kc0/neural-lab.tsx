@@ -8,6 +8,7 @@ import { Position, SearchEngine, type SearchStats } from "@/lib/kc0/engine"
 import { createNnueModel, evaluateNnueSamples, evaluateNnueWhite, samplesFromPgn, trainNnue, validateNnueModel, type NnueModel, type NnueSample, type TrainingMetrics } from "@/lib/kc0/nnue"
 import { readStockfishNetwork } from "@/lib/kc0/stockfish"
 import { listModels, loadPreference, saveModel, savePreference, type ModelRecord } from "@/lib/kc0/persistence"
+import { downloadTextFile } from "@/lib/kc0/download"
 
 type LabTab = "neural" | "gpu" | "strength"
 type Props = {
@@ -108,15 +109,13 @@ export function NeuralLab({ fen, onModelChange, onStockfishNetworkChange, stockf
     }
   }
 
-  const downloadModel = () => {
-    const blob = new Blob([JSON.stringify(model)], { type: "application/json" })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement("a")
-    anchor.href = url
-    anchor.download = `kc0-nnue-v${model.version}.json`
-    anchor.click()
-    URL.revokeObjectURL(url)
-    setMessage("Versioned model file exported.")
+  const downloadModel = async () => {
+    try {
+      await downloadTextFile(`kc0-nnue-v${model.version}.json`, JSON.stringify(model), "application/json")
+      setMessage("Versioned model file exported.")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not export this model.")
+    }
   }
 
   const loadModel = async (file?: File) => {
