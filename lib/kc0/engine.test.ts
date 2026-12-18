@@ -158,6 +158,55 @@ describe("KC0 V4.1 search", () => {
     expect(isRepetitionDraw(position, 2)).toBe(false)
   })
 
+  it("reuses TT bounds only when the reversible repetition context matches", () => {
+    const position = new Position()
+    for (const uci of ["e2e4", "g8f6"]) {
+      const move = position.legalMoves().find((candidate) => moveUci(candidate) === uci)
+      expect(move).toBeDefined()
+      position.push(move!)
+    }
+
+    const engine = new SearchEngine()
+    engine.search(position, 2)
+    const internals = engine as unknown as {
+      ttHistoryContext: (pos: Position, historyStart?: number) => string
+      negamax: (pos: Position, depth: number, alpha: number, beta: number, ply: number) => [number, Move[]]
+    }
+    const originalHistory = position.positionHistory.slice()
+    const originalContext = internals.ttHistoryContext(position)
+    const entry = [...engine.tt.entries()].find(([key]) => engine.ttHistoryContexts.get(key) === originalContext)
+    expect(entry).toBeDefined()
+
+    const [key] = entry!
+    const legalMove = position.legalMoves()[0]
+    engine.tt.set(key, [10_000, 10, 0, legalMove])
+    expect(internals.negamax(position, 1, -1, 0, 1)[0]).toBe(10_000)
+
+    const current = position.positionHistory.at(-1)!
+    position.positionHistory = ["different reversible history", current]
+    const contextMissesBefore = engine.ttContextMisses
+    const score = internals.negamax(position, 1, -1, 0, 1)[0]
+
+    expect(engine.ttContextMisses).toBeGreaterThan(contextMissesBefore)
+    expect(score).not.toBe(10_000)
+    expect(position.positionHistory).toEqual(["different reversible history", current])
+    position.positionHistory = originalHistory
+  })
+
+  it("drops prior game history from TT context after an irreversible move", () => {
+    const position = new Position()
+    const engine = new SearchEngine() as unknown as {
+      ttHistoryContext: (pos: Position, historyStart?: number) => string
+    }
+    const current = position.positionHistory.at(-1)!
+
+    position.positionHistory = ["old history A", current]
+    const firstContext = engine.ttHistoryContext(position)
+    position.positionHistory = ["old history B", current]
+
+    expect(engine.ttHistoryContext(position)).toBe(firstContext)
+  })
+
   it("normalizes positive and negative mate scores across TT plies", () => {
     const engine = new SearchEngine() as unknown as {
       toTT: (score: number, ply: number) => number

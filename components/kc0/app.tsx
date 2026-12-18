@@ -1146,6 +1146,7 @@ export function KC0App() {
               {info.stats && (<>
                 <dt className="text-muted-foreground">TT hits / entries</dt><dd>{info.stats.ttHits.toLocaleString()} / {info.stats.hashEntries.toLocaleString()}</dd>
                 <dt className="text-muted-foreground">TT cutoffs / evictions</dt><dd>{info.stats.ttCutoffs.toLocaleString()} / {(info.stats.ttEvictions ?? 0).toLocaleString()}</dd>
+                <dt className="text-muted-foreground">TT history mismatches</dt><dd>{info.stats.ttContextMisses.toLocaleString()}</dd>
                 <dt className="text-muted-foreground">Aspiration retries</dt><dd>{info.stats.aspirationResearches.toLocaleString()}</dd>
                 <dt className="text-muted-foreground">LMR reductions</dt><dd>{info.stats.lmrReductions.toLocaleString()}</dd>
                 <dt className="text-muted-foreground">SEE prunes</dt><dd>{info.stats.seePrunes.toLocaleString()}</dd>
