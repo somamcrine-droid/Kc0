@@ -490,6 +490,7 @@ export interface SearchStats {
   ttHits: number
   ttCutoffs: number
   ttEvictions: number
+  ttContextMisses: number
   aspirationResearches: number
   lmrReductions: number
   seePrunes: number
@@ -503,12 +504,14 @@ export class SearchEngine {
   static MATE = 30000
   static INF = 32000
   tt = new Map<number, [number, number, number, Move | null]>()
+  ttHistoryContexts = new Map<number, string>()
   maxTtEntries = 500_000
   nodes = 0
   seldepth = 0
   ttHits = 0
   ttCutoffs = 0
   ttEvictions = 0
+  ttContextMisses = 0
   aspirationResearches = 0
   lmrReductions = 0
   seePrunes = 0
@@ -694,6 +697,12 @@ export class SearchEngine {
     return false
   }
 
+  private ttHistoryContext(pos: Position, historyStart = 0): string {
+    const history = pos.positionHistory
+    const reversibleStart = Math.max(0, history.length - pos.halfmove - 1)
+    return history.slice(Math.max(historyStart, reversibleStart)).join("\u001f")
+  }
+
   private quiescence(pos: Position, alpha: number, beta: number, ply: number, historyStart = 0): number {
     this.nodes++
     this.seldepth = Math.max(this.seldepth, ply)
@@ -766,6 +775,7 @@ export class SearchEngine {
       ttHits: this.ttHits,
       ttCutoffs: this.ttCutoffs,
       ttEvictions: this.ttEvictions,
+      ttContextMisses: this.ttContextMisses,
       aspirationResearches: this.aspirationResearches,
       lmrReductions: this.lmrReductions,
       seePrunes: this.seePrunes,
@@ -789,14 +799,17 @@ export class SearchEngine {
     else if (inCheck) depth += 1
     const origAlpha = alpha
     const key = zobrist(pos)
+    const historyContext = allowNullMove ? this.ttHistoryContext(pos, historyStart) : ""
     const entry = allowNullMove ? this.tt.get(key) : undefined
+    const contextMatches = !!entry && this.ttHistoryContexts.get(key) === historyContext
     const ttMove = entry ? entry[3] : null
     if (entry) {
       this.ttHits++
+      if (!contextMatches) this.ttContextMisses++
       this.tt.delete(key)
       this.tt.set(key, entry)
     }
-    if (allowNullMove && entry && entry[1] >= depth && ply > 0 && alpha === beta - 1) {
+    if (allowNullMove && entry && contextMatches && entry[1] >= depth && ply > 0 && alpha === beta - 1) {
       const s = this.fromTT(entry[0], ply)
       const flag = entry[2]
       if (flag === 0) {
@@ -898,17 +911,20 @@ export class SearchEngine {
     }
     const flag = bestScore <= origAlpha ? 1 : bestScore >= beta ? 2 : 0
     const previousEntry = allowNullMove ? this.tt.get(key) : undefined
-    const replaceEntry = !previousEntry || depth >= previousEntry[1] ||
+    const previousContextMatches = previousEntry && this.ttHistoryContexts.get(key) === historyContext
+    const replaceEntry = !previousEntry || !previousContextMatches || depth >= previousEntry[1] ||
       (flag === 0 && previousEntry[2] !== 0 && depth >= previousEntry[1] - 2)
     if (allowNullMove && replaceEntry) {
       if (!previousEntry && this.tt.size >= Math.max(1, Math.floor(this.maxTtEntries))) {
         const oldestKey = this.tt.keys().next().value
         if (oldestKey !== undefined) {
           this.tt.delete(oldestKey)
+          this.ttHistoryContexts.delete(oldestKey)
           this.ttEvictions++
         }
       }
       this.tt.set(key, [this.toTT(bestScore, ply), depth, flag, bestMove])
+      this.ttHistoryContexts.set(key, historyContext)
     }
     return [bestScore, bestLine]
   }
@@ -983,6 +999,7 @@ export class SearchEngine {
     this.ttHits = 0
     this.ttCutoffs = 0
     this.ttEvictions = 0
+    this.ttContextMisses = 0
     this.aspirationResearches = 0
     this.lmrReductions = 0
     this.seePrunes = 0
